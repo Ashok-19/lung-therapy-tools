@@ -1,0 +1,1873 @@
+
+<script>
+/* ==========================================================================
+ * Share of voice page: social posts by topic and consolidated theme.
+ *
+ * Data: the share of voice tab named in Config (post_id, country_code, message,
+ * topic, Consolidated theme). Publish sends it as D.voice:
+ *   countries, topics, themes: name lists
+ *   posts: [post id, country index, topic index, theme index, message, translated message, repeated count]  (N1;
+ *          the translated message only when the sheet has one that differs from the message ('' when none),
+ *          the repeated count only when the sheet's Repeated Count is above 0)
+ *   dupes: [country index, topic index, theme index] per duplicate post (N2; -1 = no topic)
+ *   noise: country -> [N1, N2] in the hidden (noise) topics, counted but not shown
+ *   keywords: the search query from the keywords tab
+ * N1 counts the posts tab; N2 counts the duplicate data tab, by its own topics and themes.
+ * The posts are not sent with the rest of the data: they load the first time this
+ * page opens (svLoad), so the other pages open faster.
+ * Page text comes from the "share of voice ..." rows of the Config tab.
+ *
+ * Layout: header with the Share of voice details (Config); the search query under the key figures,
+ * key figures, posts by topic, a mind map (all conversation > topics > consolidated
+ * themes) with the country filter, a side panel with the posts, then the topic and
+ * theme tables and the topic by country table.
+ * ========================================================================== */
+
+const V = {};
+// New data (a save in Edit mode) empties V, so the posts load again the next time the page shows
+onData(() => {
+  Object.keys(V).forEach(k => delete V[k]);
+  Object.assign(V, { countries: [], topics: [], themes: [], posts: [], dupes: [], noise: {}, keywords: "", ...D.voice });
+});
+
+// Chart colours, in order of topic size: blues alternating dark and light so neighbours stay apart.
+// They follow the Accent colour: turned round the colour wheel by the accent's hue less the first
+// colour's (no turn for an accent of that hue, so the default accent keeps these colours as they are)
+const SV_BASE = ["#0b41cd", "#7fa8ff", "#0a2a6b", "#3f7ef5", "#b9cff9", "#1d5ae0", "#5b6f99", "#9bb9f2", "#2c4fa3", "#d5e2fb"];
+const SV_OTHER = "#e3e8f0";
+let SV_COLOURS;
+
+// A colour's hue in degrees (null for a grey)
+const svHue = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (!d) return null;
+  const h = max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d;
+  return (h * 60 + 360) % 360;
+};
+
+function svPalette(accent) {
+  const a = /^#[0-9a-f]{6}$/i.test(accent || "") ? svHue(accent) : null;
+  const deg = a == null ? 0 : a - svHue(SV_BASE[0]);
+  if (!deg) return SV_BASE.slice();
+  // The hue-rotate matrix of CSS filters
+  const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180);
+  const m = [.213 + c * .787 - s * .213, .715 - c * .715 - s * .715, .072 - c * .072 + s * .928,
+    .213 - c * .213 + s * .143, .715 + c * .285 + s * .140, .072 - c * .072 - s * .283,
+    .213 - c * .213 - s * .787, .715 - c * .715 + s * .715, .072 + c * .928 + s * .072];
+  return SV_BASE.map(hex => {
+    const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return "#" + [0, 1, 2].map(i => Math.max(0, Math.min(255, Math.round(m[i * 3] * v[0] + m[i * 3 + 1] * v[1] + m[i * 3 + 2] * v[2]))))
+      .map(n => n.toString(16).padStart(2, "0")).join("");
+  });
+}
+onData(() => { SV_COLOURS = svPalette(CFG.accent); });
+
+// The word for the posts (Config "Share of voice post word"): plural, and singular
+const svW = () => wording("voicePostWord");
+const svW1 = () => { const w = svW(); return w.length > 1 ? w.replace(/s$/i, "") : w; };
+
+// Navy or white text, whichever reads better on a colour
+const svInk = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return (.299 * r + .587 * g + .114 * b) / 255 > .6 ? "var(--navy)" : "#fff";
+};
+const SV_TOP_TOPICS = 8;   // topics shown on the map and in the bar before "more"
+
+// Page state: country filter, expanded topics, all topics shown, map view
+const SV = { open: [], rows: [], all: false, view: null, panel: null, shown: 0, loading: false };
+onData(() => { SV.loading = false; });
+
+/* ---------- counting ---------- */
+
+// Posts that pass the country filter
+function svPosts() {
+  const ci = V.countries.indexOf(S.vc);
+  return ci < 0 ? V.posts : V.posts.filter(p => p[1] === ci);
+}
+
+// Counts for the current filter: by topic, by topic and theme, by theme name, by country
+function svCounts(posts) {
+  const topic = {};
+  const theme = {};
+  const themeName = {};
+  const country = {};
+  posts.forEach(p => {
+    topic[p[2]] = (topic[p[2]] || 0) + 1;
+    const k = p[2] + ":" + p[3];
+    theme[k] = (theme[k] || 0) + 1;
+    themeName[p[3]] = (themeName[p[3]] || 0) + 1;
+    country[p[1]] = (country[p[1]] || 0) + 1;
+  });
+  const desc = obj => Object.keys(obj).map(Number).sort((a, b) => obj[b] - obj[a]);
+  return {
+    topic, theme, themeName, country,
+    topics: desc(topic),                 // topic indexes, largest first
+    themeNames: desc(themeName),         // theme indexes, largest first
+    themesOf: t => Object.keys(theme)    // a topic's theme indexes, largest first
+      .filter(k => +k.split(":")[0] === t)
+      .map(k => +k.split(":")[1])
+      .sort((a, b) => theme[t + ":" + b] - theme[t + ":" + a])
+  };
+}
+
+// Each topic keeps one colour everywhere, by its size across all countries (set by svLoad)
+let SV_RANK;
+onData(() => { SV_RANK = svCounts(V.posts).topics; });
+const svColour = t => {
+  const i = SV_RANK.indexOf(t);
+  return i >= 0 && i < SV_COLOURS.length ? SV_COLOURS[i] : SV_OTHER;
+};
+
+/* ==========================================================================
+ * Page
+ * ========================================================================== */
+function voicePage() {
+  if (V.later) {
+    svLoad();
+    return `<div class="empty"><h3>Loading the ${esc(svW())}…</h3></div>`;
+  }
+  if (!V.posts.length) {
+    return `<div class="empty"><h3>No share of voice data</h3>
+      <p class="muted">Name the share of voice tab in the Config tab, then run Publish.</p></div>`;
+  }
+  const posts = svPosts();
+  const C = svCounts(posts);
+  SV.open = SV.open.filter(t => C.topic[t]);
+  const where = S.vc || "All countries";
+
+  return `<div class="sov">
+    <header class="svhead">
+      ${ED.on ? `<div class="edbar">${edMenu("Edit the eyebrow, title, intro, details or query",
+        edBtn({ t: "set", key: "voiceEyebrow", name: "Share of voice eyebrow", title: "Share of voice eyebrow" }, "Edit eyebrow", "edmi") +
+        edBtn({ t: "set", key: "voiceTitle", name: "Share of voice title", title: "Share of voice title" }, "Edit title", "edmi") +
+        edBtn({ t: "set", key: "voiceIntro", name: "Share of voice intro", title: "Share of voice intro" }, "Edit intro", "edmi") +
+        edBtn({ t: "ctab", name: "share of voice detail", title: "Share of voice details" }, "Edit details", "edmi") +
+        (V.tabs && V.tabs.keywords ? edBtn({ t: "rows", tab: V.tabs.keywords, all: true, title: "Search keywords" }, "Edit query", "edmi") : ""), "edit")}
+      </div>` : ""}
+      ${CFG.voice.eyebrow ? `<div class="eyebrow">${qe({ set: "voiceEyebrow" }, esc(CFG.voice.eyebrow))}</div>` : ""}
+      <h1>${qe({ set: "voiceTitle", d: "Share of voice" }, esc(CFG.voice.title || "Share of voice"))}</h1>
+      <p class="muted">${svTotal(posts).toLocaleString()} ${esc(svW())} · ${esc(where)}</p>
+      ${CFG.voice.intro ? `<p class="svintro">${qe({ set: "voiceIntro" }, esc(svIntro(CFG.voice.intro)))}</p>` : ""}
+      ${svDetails()}
+    </header>
+    ${svKpis(posts, C)}
+    ${svQuery()}
+    <div class="svnote">
+      <b class="svnoteh">Notes</b>
+      <ul class="svnotes">
+        <li>N1 = ${svN1Text()}${V.hasDupes ? `<br>N2 = ${svN2Text()}<br>N1 + N2 = ${svN12Text()}` : ""}</li>
+        ${V.hasDupes ? `<li>${esc(wording("voiceRepostNote"))}</li>` : ""}
+        ${CFG.voice.classNote ? `<li>${qe({ set: "voiceClassNote" }, esc(CFG.voice.classNote))}</li>` : ""}
+        ${CFG.voice.maskNote ? `<li>${qe({ set: "voiceMaskNote" }, esc(CFG.voice.maskNote))}</li>` : ""}
+      </ul>
+    </div>
+    ${CFG.voice.topicBar === false ? "" : svTopicBar(posts, C)}
+    ${svMapBox(C)}
+    ${svCharts(C)}
+  </div>`;
+}
+
+// Fetches the posts from the server once, then shows the page if it is still open
+function svLoad() {
+  if (SV.loading) return;
+  SV.loading = true;
+  google.script.run
+    .withSuccessHandler(json => {
+      Object.assign(V, JSON.parse(json), { later: false });
+      SV_RANK = svCounts(V.posts).topics;
+      if (S.page === "sov") render();
+      // A side panel still open (a tweet edited from it) shows the new posts, where it was
+      if (SV.panel && $(".drawer.on")) svRedrawPanel();
+    })
+    .withFailureHandler(err => {
+      SV.loading = false;
+      if (S.page === "sov") {
+        $("main").innerHTML = `<div class="empty"><h3>The ${esc(svW())} could not be loaded</h3>
+          <p class="muted">${esc(err && err.message || err)}</p></div>`;
+      }
+    })
+    .voiceData();
+}
+
+/* ---------- Share of voice details (Config table) and the search query ---------- */
+function svDetails() {
+  const ds = CFG.voice.details || [];
+  if (!ds.length) return "";
+  return `<div class="svmeta">
+    <dl>${ds.map(d => {
+      // Quick edit: the Config row by its detail name (the n-th row with that name)
+      const n = Math.max(0, ds.filter(x => x.l === d.l).indexOf(d));
+      return `<div><dt>${qe({ ct: "share of voice detail", k: d.l, n, c: "share of voice detail" }, esc(d.l))}</dt><dd>${qe({ ct: "share of voice detail", k: d.l, n, c: "value" }, esc(d.v))}</dd></div>`;
+    }).join("")}</dl>
+  </div>`;
+}
+
+// Search query under the key figures, on running lines. Repeated quote marks ("" or """) become one.
+// Copy copies the query as shown, AND / OR / NOT and brackets included
+function svQuery() {
+  if (!V.keywords) return "";
+  const q = V.keywords.replace(/["\u201c\u201d]{2,}/g, '"').replace(/\s*\n\s*/g, " ").trim();
+  return `<div class="svquery"><span class="ql">Query</span><code id="svq">${queryHtml(q)}</code><button class="svcopy" data-copy="svq">Copy</button></div>`;
+}
+
+// The query coloured by part: quoted terms, AND / OR / NOT, and brackets each in their own style
+function queryHtml(q) {
+  return q.split(/("[^"]*"|\b(?:AND|OR|NOT)\b|[()])/).map(t => {
+    if (!t) return "";
+    if (t[0] === '"') return `<span class="qt">${esc(t)}</span>`;
+    if (/^(AND|OR|NOT)$/.test(t)) return `<span class="qo q${t.toLowerCase()}">${t}</span>`;
+    if (t === "(" || t === ")") return `<span class="qp">${t}</span>`;
+    return esc(t);
+  }).join("");
+}
+
+// What N1 and N2 count: N1 is the posts tab (each post once), N2 the duplicate data tab (every repost and copy);
+// N1 + N2 is every tweet collected. Their wording is in Config (DEFAULT_TEXT in Config.gs when blank)
+const svN1Text = () => esc(wording("voiceN1Text"));
+const svN2Text = () => esc(wording("voiceN2Text"));
+const svN12Text = () => esc(wording("voiceN12Text"));
+
+// Duplicate posts (N2) that pass the country filter
+function svDupes() {
+  const ci = V.countries.indexOf(S.vc);
+  return ci < 0 ? V.dupes : V.dupes.filter(d => d[0] === ci);
+}
+
+// N2 counts for the current filter, by topic and by theme (noise not included)
+function svN2() {
+  const topic = {};
+  const theme = {};
+  const themeIn = {};   // by "topic:theme"
+  let none = 0;
+  svDupes().forEach(d => {
+    if (d[1] < 0) { none++; return; }
+    topic[d[1]] = (topic[d[1]] || 0) + 1;
+    theme[d[2]] = (theme[d[2]] || 0) + 1;
+    themeIn[d[1] + ":" + d[2]] = (themeIn[d[1] + ":" + d[2]] || 0) + 1;
+  });
+  return { topic, theme, themeIn, none };
+}
+
+// Page intro from Config: {posts} becomes every collected post (N1 + N2), hidden topics included, all countries
+function svIntro(text) {
+  const noise = Object.values(V.noise || {}).reduce((n, c) => n + c[0] + (V.hasDupes ? c[1] : 0), 0);
+  return text.replace(/\{posts\}/gi, (V.posts.length + (V.hasDupes ? V.dupes.length : 0) + noise).toLocaleString());
+}
+
+// Every post collected for the country filter: N1 + N2, noise included
+function svTotal(posts) {
+  const noise = svNoise();
+  return posts.length + noise[0] + (V.hasDupes ? svDupes().length + noise[1] : 0);
+}
+
+// Noise (hidden topics) for the country filter: [N1, N2]
+function svNoise() {
+  const n = [0, 0];
+  Object.keys(V.noise || {}).forEach(c => {
+    if (S.vc && c !== S.vc) return;
+    n[0] += V.noise[c][0];
+    n[1] += V.noise[c][1];
+  });
+  return n;
+}
+
+/* ---------- key figures ---------- */
+function svKpis(posts, C) {
+  const topT = C.topics[0];
+  const topH = C.themeNames[0];
+  const byCountry = Object.keys(C.country).map(Number).sort((a, b) => C.country[b] - C.country[a]);
+  const card = (label, value, note) => `<div class="svk">
+    ${label ? `<div class="l">${label}</div>` : ""}
+    <div class="v">${value}</div>
+    ${note ? `<div class="n">${note}</div>` : ""}
+  </div>`;
+
+  // The first four cards show only the number and its definition under it.
+  // N1: posts collected, noise included; N2: every row of the duplicate data tab, noise included
+  const noise = svNoise();
+  const n1 = posts.length + noise[0];
+  const n2 = V.hasDupes ? svDupes().length + noise[1] : 0;
+  const two = V.hasDupes ? " (N1 + N2)" : " (N1)";
+
+  return `<div class="svkpis">
+    ${card("", (n1 + n2).toLocaleString(), esc(wording("voiceRawText")))}
+    ${card("", (noise[0] + noise[1]).toLocaleString(), `Count of noisy ${esc(svW())} identified (Noise)`)}
+    ${card("", posts.length.toLocaleString(), `${svN1Text()} (N1)`)}
+    ${V.hasDupes ? card("", svDupes().length.toLocaleString(), `${svN2Text()} (N2)`) : ""}
+    ${card("", (posts.length + (V.hasDupes ? svDupes().length : 0)).toLocaleString(), `${svN12Text()} (N1 + N2)`)}
+    ${CFG.voice.moreCards === false ? "" : `${card("Topics", C.topics.length, `across ${plural(C.themeNames.length, "theme")}`)}
+    ${card("Most discussed topic", C.topic[topT], esc(V.topics[topT]))}
+    ${card("Most discussed theme", C.themeName[topH], esc(V.themes[topH]))}
+    ${S.vc
+      ? card("Share of all " + svW(), Math.round(100 * posts.length / V.posts.length) + "%", `${esc(S.vc)} of ${V.posts.length.toLocaleString()} ${esc(svW())}`)
+      : card("Countries", byCountry.length, `Most active: ${esc(V.countries[byCountry[0]])}`)}`}
+  </div>`;
+}
+
+/* ---------- posts by topic: one bar, largest topics first, then "Other" ---------- */
+function svTopicBar(posts, C) {
+  const top = C.topics.slice(0, SV_COLOURS.length - 3);
+  const rest = C.topics.slice(top.length);
+  const restN = rest.reduce((n, t) => n + C.topic[t], 0);
+  const pct = n => (100 * n / posts.length).toFixed(2) + "%";
+
+  const seg = (t, n, colour, label) => `<button class="svseg" style="width:${pct(n)};background:${colour};color:${svInk(colour)}"
+      ${t != null ? `data-svbar="${t}"` : `data-svall="1"`} title="${esc(label)}: ${n} ${esc(svW())}">
+      <span>${n / posts.length > .12 ? `<b>${esc(label)}</b> ` : ""}${n / posts.length > .025 ? n : ""}</span>
+    </button>`;
+  const key = (t, n, colour, label) => `<button class="svkey" ${t != null ? `data-svbar="${t}"` : `data-svall="1"`}>
+      <i style="background:${colour}"></i>${esc(label)} <b>${n}</b>
+    </button>`;
+
+  return `<section class="svcard">
+    <div class="svtitle"><h2>${esc(svW())} by topic</h2><span class="muted">Select a topic to open it on the map</span></div>
+    <div class="svbar">
+      ${top.map(t => seg(t, C.topic[t], svColour(t), V.topics[t])).join("")}
+      ${rest.length ? seg(null, restN, SV_OTHER, `Other (${rest.length})`) : ""}
+    </div>
+    <div class="svkeys">
+      ${top.map(t => key(t, C.topic[t], svColour(t), V.topics[t])).join("")}
+      ${rest.length ? key(null, restN, SV_OTHER, `Other (${rest.length})`) : ""}
+    </div>
+  </section>`;
+}
+
+/* ==========================================================================
+ * Mind map: All conversation > topics > consolidated themes
+ * ========================================================================== */
+// Map geometry in pixels: row height, gap between rows, column left edges and node widths
+// fitMin: smallest zoom, so a fully opened map can still be shown whole
+const MM = { rowH: 50, gap: 10, col: [0, 320, 760], w: [250, 380, 380], fitMin: .15 };
+
+// Map control icons: expand (arrows apart), collapse (arrows together), zoom in and out (magnifier), fit (corners)
+const MM_ICON = {
+  expand: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v5M7 4.5L10 1.8l3 2.7M10 18v-5M7 15.5l3 2.7 3-2.7M3 10h14"/></svg>',
+  collapse: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 1.5v5M7 4l3 2.8L13 4M10 18.5v-5M7 16l3-2.8 3 2.8M3 10h14"/></svg>',
+  in: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5L18 18M6 8.5h5M8.5 6v5"/></svg>',
+  out: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5L18 18M6 8.5h5"/></svg>',
+  fit: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg>'
+};
+
+function svMapBox(C) {
+  const opts = ["", ...V.countries].map(c =>
+    `<option value="${esc(c)}" ${S.vc === c ? "selected" : ""}>${esc(c || "All countries")}</option>`).join("");
+
+  return `<section class="mmbox" id="mmbox">
+    <div class="mmtop">
+      <label class="mmsel">Country
+        <select data-svc="1" aria-label="Country">${opts}</select>
+      </label>
+      <span class="mmhelp">Select a topic or theme to read its ${esc(svW())} · ‹ › opens a topic · drag to move</span>
+    </div>
+    <div class="mmstage" id="mmstage">
+      <div class="mmcanvas" id="mmcanvas">${svMapHtml(C)}</div>
+    </div>
+    <div class="mmtools" role="toolbar" aria-label="Map controls">
+      <button data-svz="expand" title="Expand all topics" aria-label="Expand all topics">${MM_ICON.expand}</button>
+      <button data-svz="collapse" title="Collapse all topics" aria-label="Collapse all topics">${MM_ICON.collapse}</button>
+      <button data-svz="in" title="Zoom in" aria-label="Zoom in">${MM_ICON.in}</button>
+      <button data-svz="out" title="Zoom out" aria-label="Zoom out">${MM_ICON.out}</button>
+      <button data-svz="fit" title="Fit to screen" aria-label="Fit to screen">${MM_ICON.fit}</button>
+    </div>
+  </section>`;
+}
+
+// Node positions: each shown theme takes a row; a topic sits in the middle of its themes
+function svLayout(C) {
+  const topics = SV.all ? C.topics : C.topics.slice(0, SV_TOP_TOPICS);
+  const hidden = C.topics.length - topics.length;
+  const nodes = [];
+  const step = MM.rowH + MM.gap;
+  let y = 0;
+
+  topics.forEach(t => {
+    const open = SV.open.includes(t);
+    const themes = open ? C.themesOf(t) : [];
+    const first = y;
+    themes.forEach(h => {
+      nodes.push({ kind: "theme", t, h, x: MM.col[2], y, n: C.theme[t + ":" + h] });
+      y += step;
+    });
+    const ty = themes.length ? (first + y - step) / 2 : y;
+    if (!themes.length) y += step;
+    nodes.push({ kind: "topic", t, x: MM.col[1], y: ty, n: C.topic[t], open });
+  });
+
+  if (hidden) {
+    const n = C.topics.slice(topics.length).reduce((s, t) => s + C.topic[t], 0);
+    nodes.push({ kind: "more", x: MM.col[1], y, n, hidden });
+    y += step;
+  }
+
+  const total = Object.values(C.topic).reduce((a, b) => a + b, 0);
+  const root = { kind: "root", x: MM.col[0], y: (y - step) / 2, n: total };
+  return { root, nodes, height: y - MM.gap, width: MM.col[2] + MM.w[2] + 40 };
+}
+
+function svMapHtml(C) {
+  const L = svLayout(C);
+  const mid = n => n.y + MM.rowH / 2;
+  const edge = (x1, y1, x2, y2) => {
+    const c = (x2 - x1) / 2;
+    return `<path d="M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}"/>`;
+  };
+
+  let edges = "";
+  let html = "";
+  const sel = SV.panel || {};
+
+  // Root
+  const r = L.root;
+  html += `<button class="mmn root ${sel.kind === "root" ? "on" : ""}" data-svroot="1"
+      style="left:${r.x}px;top:${r.y}px;width:${MM.w[0]}px">
+      <i></i><span class="t">All conversation</span><span class="c">${r.n}</span>
+    </button>`;
+
+  L.nodes.forEach(n => {
+    if (n.kind === "theme") {
+      const parent = L.nodes.find(p => p.kind === "topic" && p.t === n.t);
+      edges += edge(MM.col[1] + MM.w[1] + 26, mid(parent), n.x, mid(n));
+      const on = sel.kind === "theme" && sel.t === n.t && sel.h === n.h;
+      html += `<button class="mmn theme ${on ? "on" : ""}" data-svh="${n.t}:${n.h}"
+          style="left:${n.x}px;top:${n.y}px;width:${MM.w[2]}px" title="${esc(V.themes[n.h])}">
+          <i style="background:${svColour(n.t)}"></i><span class="t">${esc(V.themes[n.h])}</span><span class="c">${n.n}</span>
+        </button>`;
+      return;
+    }
+
+    edges += edge(MM.w[0] + 26, mid(r), n.x, mid(n));
+    if (n.kind === "more") {
+      html += `<button class="mmn more" data-svall="1" style="left:${n.x}px;top:${n.y}px;width:${MM.w[1] * .5}px">
+          <span class="t">+${n.hidden} more</span><span class="c">${n.n}</span>
+        </button>`;
+      return;
+    }
+
+    const on = sel.kind === "topic" && sel.t === n.t;
+    html += `<button class="mmn topic ${on ? "on" : ""}" data-svt="${n.t}"
+        style="left:${n.x}px;top:${n.y}px;width:${MM.w[1]}px" title="${esc(V.topics[n.t])}">
+        <i style="background:${svColour(n.t)}"></i><span class="t">${esc(V.topics[n.t])}</span><span class="c">${n.n}</span>
+      </button>
+      <button class="mmx" data-svx="${n.t}" style="left:${n.x + MM.w[1] + 8}px;top:${mid(n) - 12}px"
+        aria-label="${n.open ? "Close" : "Open"} ${esc(V.topics[n.t])}" aria-expanded="${n.open}">${n.open ? "‹" : "›"}</button>`;
+  });
+
+  html += `<button class="mmx" data-svz="collapse" style="left:${MM.w[0] + 8}px;top:${mid(r) - 12}px" aria-label="Close all topics">‹</button>`;
+
+  return `<svg class="mmedges" width="${L.width}" height="${L.height}" aria-hidden="true">${edges}</svg>${html}`;
+}
+
+/* ---------- map view: fit, focus, zoom and drag ---------- */
+// instant: no slide (zoom buttons). The browser is made to repaint the map after the move, so a
+// large opened map never keeps showing its old size
+function svApplyView(instant) {
+  const cv = $("#mmcanvas");
+  if (!cv || !SV.view) return;
+  if (instant) cv.style.transition = "none";
+  cv.style.transform = `translate(${SV.view.x}px,${SV.view.y}px) scale(${SV.view.s})`;
+  void cv.offsetWidth;
+  if (instant) requestAnimationFrame(() => { cv.style.transition = ""; });
+  clearTimeout(svApplyView.t);
+  svApplyView.t = setTimeout(() => {
+    cv.style.willChange = "transform";
+    requestAnimationFrame(() => { cv.style.willChange = ""; });
+  }, instant ? 30 : 400);
+}
+
+// The part of the box the map can use: below the top bar, left of the side panel when it is open
+function svRoom() {
+  const st = $("#mmstage");
+  const bar = $("#mmbox .mmtop");
+  const top = (bar ? bar.offsetHeight : 64) + 10;
+  let right = st.clientWidth;
+  const d = $(".drawer.on");
+  if (d) right = Math.min(right, innerWidth - d.offsetWidth - st.getBoundingClientRect().left);
+  if (right < 320) right = st.clientWidth;
+  return { left: 0, top, w: right, h: st.clientHeight - top };
+}
+
+// Moves and zooms so the box (map pixels) fills the room, never zooming in past maxScale
+function svShow(box, maxScale) {
+  const st = $("#mmstage");
+  if (!st || !box) return;
+  const R = svRoom();
+  const pad = 30;
+  const s = Math.max(MM.fitMin, Math.min(maxScale || 1, (R.w - 2 * pad) / box.w, (R.h - 2 * pad) / box.h));
+  const x = R.left + (R.w - box.w * s) / 2 - box.x * s;
+  const y = R.top + (R.h - box.h * s) / 2 - box.y * s;
+  SV.view = { s, x, y };
+  svApplyView();
+}
+
+// Bounding box of map nodes, in map pixels
+function svBox(sel) {
+  // every part of the selector looks only inside the map (the side panel has chips with the same data)
+  const els = $$(sel.split(",").map(s => "#mmcanvas " + s.trim()).join(","));
+  if (!els.length) return null;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  els.forEach(e => {
+    const x = parseFloat(e.style.left), y = parseFloat(e.style.top);
+    if (isNaN(x) || isNaN(y)) return;
+    x1 = Math.min(x1, x); y1 = Math.min(y1, y);
+    x2 = Math.max(x2, x + e.offsetWidth); y2 = Math.max(y2, y + e.offsetHeight);
+  });
+  return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+// Shows the whole map
+function svFit() {
+  svShow(svBox(".mmn, .mmx"), 1);
+}
+
+// Shows one topic with its themes, or one theme
+function svFocus(f) {
+  if (!f) return svFit();
+  const box = f.h != null ? svBox(`[data-svh="${f.t}:${f.h}"]`)
+    : svBox(`[data-svt="${f.t}"], [data-svx="${f.t}"], [data-svh^="${f.t}:"]`);
+  svShow(box, 1);
+}
+
+function svZoom(f) {
+  const st = $("#mmstage");
+  if (!st || !SV.view) return;
+  const s = Math.min(2, Math.max(MM.fitMin, SV.view.s * f));
+  const R = svRoom();
+  const cx = R.left + R.w / 2;
+  const cy = R.top + R.h / 2;
+  SV.view = { s, x: cx - (cx - SV.view.x) * s / SV.view.s, y: cy - (cy - SV.view.y) * s / SV.view.s };
+  svApplyView(true);
+}
+
+// Redraws the map only (the rest of the page stays where it is), then shows the
+// given topic or theme, or the whole map
+function svRedraw(focus) {
+  const cv = $("#mmcanvas");
+  if (!cv) return;
+  cv.innerHTML = svMapHtml(svCounts(svPosts()));
+  svFocus(focus);
+}
+
+// Drag to move
+const SVD = { on: false, x: 0, y: 0, moved: false };
+document.addEventListener("pointerdown", e => {
+  const st = e.target.closest("#mmstage");
+  if (!st || !SV.view || e.button !== 0) return;
+  Object.assign(SVD, { on: true, x: e.clientX, y: e.clientY, moved: false });
+});
+document.addEventListener("pointermove", e => {
+  if (!SVD.on) return;
+  const dx = e.clientX - SVD.x;
+  const dy = e.clientY - SVD.y;
+  if (!SVD.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+  SVD.moved = true;
+  $("#mmstage").classList.add("drag");
+  SV.view.x += dx;
+  SV.view.y += dy;
+  SVD.x = e.clientX;
+  SVD.y = e.clientY;
+  svApplyView();
+});
+document.addEventListener("pointerup", () => {
+  if (!SVD.on) return;
+  SVD.on = false;
+  const st = $("#mmstage");
+  if (st) st.classList.remove("drag");
+});
+// A drag that ends on a node does not count as a click on it
+document.addEventListener("click", e => {
+  if (SVD.moved && e.target.closest("#mmstage")) {
+    e.stopPropagation();
+    e.preventDefault();
+    SVD.moved = false;
+  }
+}, true);
+
+/* ==========================================================================
+ * Side panel: a topic (its themes and posts) or a theme (its posts)
+ * ========================================================================== */
+function svOpenPanel(panel) {
+  SV.panel = panel;
+  SV.shown = 0;
+  // Focus returns to the map node on close (a click inside the panel or a redraw replaces the clicked button)
+  lastFocus = null;
+  DR = { src: null, ins: null, tab: "", list: null };   // the source panel is not showing
+  const d = $(".drawer");
+  d.innerHTML = svPanelHtml();
+  svMorePosts();
+  d.classList.add("on");
+  $(".scrim").classList.add("on");
+  d.setAttribute("aria-hidden", "false");
+  d.querySelector(".db").scrollTop = 0;
+  setTimeout(() => $(".dh .x").focus(), 50);
+  $$("#mmcanvas .mmn.on").forEach(b => b.classList.remove("on"));
+  const key = panel.kind === "theme" ? `[data-svh="${panel.t}:${panel.h}"]` : panel.kind === "topic" ? `[data-svt="${panel.t}"]` : "[data-svroot]";
+  const node = $("#mmcanvas " + key);
+  if (node) node.classList.add("on");
+}
+
+// The open side panel drawn again from the posts as they are now, with as many posts shown and
+// scrolled where it was
+function svRedrawPanel() {
+  const d = $(".drawer");
+  const db = $(".db", d);
+  const y = db ? db.scrollTop : 0;
+  const shown = SV.shown;
+  SV.shown = 0;
+  d.innerHTML = svPanelHtml();
+  do svMorePosts(); while (SV.shown < shown && SV.shown < svPanelPosts().length && CFG.voice.perLoad > 0);
+  $(".db", d).scrollTop = y;
+}
+
+// Posts of the open topic or theme, in sheet order
+function svPanelPosts() {
+  const p = SV.panel;
+  return svPosts().filter(x => p.kind === "root" || (x[2] === p.t && (p.kind === "topic" || x[3] === p.h)));
+}
+
+function svPanelHtml() {
+  const p = SV.panel;
+  const C = svCounts(svPosts());
+
+  // Back button to the level above (none on All conversation, the top level)
+  const back = (attr, name) => `<button class="svback" ${attr} aria-label="Back to ${esc(name)}"><span aria-hidden="true">←</span> Back to ${esc(name)}</button>`;
+  let crumb = "";
+  let title = "All conversation";
+  let chips = "";
+  if (p.kind === "root") {
+    chips = `<h3 class="svlab">Topics</h3>
+      <div class="svchips">${C.topics.map(t => `<button data-svt="${t}">${esc(V.topics[t])} <b>${C.topic[t]}</b></button>`).join("")}</div>`;
+  } else if (p.kind === "topic") {
+    crumb = back(`data-svroot="1"`, "All conversation");
+    title = V.topics[p.t];
+    chips = `<h3 class="svlab">Themes in this topic</h3>
+      <div class="svchips">${C.themesOf(p.t).map(h => `<button data-svh="${p.t}:${h}">${esc(V.themes[h])} <b>${C.theme[p.t + ":" + h]}</b></button>`).join("")}</div>`;
+  } else {
+    crumb = back(`data-svt="${p.t}"`, V.topics[p.t]);
+    title = V.themes[p.h];
+  }
+
+  return `<div class="dh">
+      <button class="x" aria-label="Close">✕</button>
+      ${crumb ? `<div class="svcrumb">${crumb}</div>` : ""}
+      <h2 class="svtitle">${esc(title)}</h2>
+    </div>
+    <div class="db svpanel">
+      ${chips}
+      <h3 class="svlab">${esc(svW())}</h3>
+      <div id="svlist"></div>
+      <div id="svmore"></div>
+    </div>`;
+}
+
+// Adds the next posts to the panel ("posts per load" in Config)
+function svMorePosts() {
+  const all = svPanelPosts();
+  const next = all.slice(SV.shown, SV.shown + CFG.voice.perLoad);
+  SV.shown += next.length;
+  $("#svlist").insertAdjacentHTML("beforeend", next.map(svPost).join(""));
+  const left = all.length - SV.shown;
+  $("#svmore").innerHTML = left > 0
+    ? `<button class="btn svload" data-svload="1">Load ${Math.min(left, CFG.voice.perLoad)} more <span class="muted">(${left} left)</span></button>`
+    : "";
+}
+
+/* ---------- one post ---------- */
+
+// Long posts show their start, with "Show full post"
+const SV_LONG = 900;
+
+function svPost(p) {
+  // A repost's "RT @name:" start is not shown (nor "RT ****:" once the name is masked)
+  const noRt = t => String(t || "").replace(/^RT\s+(?:@\w+|\*{4}):?\s*/, "");
+  const text = noRt(p[4]);
+  const tr = noRt(p[5]);
+  const long = Math.max(text.length, tr.length) > SV_LONG;
+  const box = (t, hide, c = "message") => `<div class="svtext ${long ? "clamp" : ""}"${hide ? " hidden" : ""}>${V.tabs ? qe({ tw: String(p[0]), c }, svPostHtml(t)) : svPostHtml(t)}</div>`;
+
+  // With a translation the original wording shows first; "Show translation" swaps them, as in the report verbatims
+  return `<article class="svpost">
+    <div class="svph">
+      ${V.tabs ? edBtn({ t: "rows", tab: V.tabs.posts, col: "post id", val: String(p[0]), title: svW1() + " " + p[0] }, "Edit " + svW1()) : ""}
+      <span class="chip scope">${esc(V.countries[p[1]])}</span>
+      ${p[6] > 0 ? `<span class="chip">Repeated - ${Number(p[6]).toLocaleString()} ${p[6] === 1 ? "time" : "times"}</span>` : ""}
+      ${SV.panel.kind !== "theme" ? `<span class="chip">${esc(V.themes[p[3]])}</span>` : ""}
+      ${tr ? `<button class="lnk svtr" data-svtr="1" aria-expanded="false">Show translation</button>` : ""}
+    </div>
+    ${tr ? `<div class="svo">${box(text)}</div><div class="svt" hidden><span class="svlabt">Translated</span>${box(tr, false, "translated message")}</div>` : box(text)}
+    ${long ? `<button class="lnk svfull" data-svfull="1">Show full ${esc(svW1())}</button>` : ""}
+  </article>`;
+}
+
+// Post text as paragraphs and lists. The sheet text lost its line breaks, so sentences
+// run together ("año.La familia"); a break is put back where a sentence or a "label:"
+// ends and the next starts with a capital and no space. "  - " runs become bullets. Bold text and links are kept.
+function svPostHtml(text) {
+  const lines = String(text)
+    .replace(/\r/g, "")
+    .replace(/(?<=[A-Za-zÀ-ÿ]{2}|[0-9)\]"”’%])([.!?]{1,3}|:)(?=[A-ZÀ-ÖØ-Þ¿¡“"])/g, "$1\n")
+    .replace(/\s{2,}-\s+/g, "\n- ")
+    .split("\n")
+    .map(l => l.trim())
+    .filter(Boolean);
+
+  let html = "";
+  let list = [];
+  const flush = () => {
+    if (list.length) html += `<ul>${list.map(l => `<li>${svInline(l)}</li>`).join("")}</ul>`;
+    list = [];
+  };
+  lines.forEach(l => {
+    if (/^[-•]\s+/.test(l)) list.push(l.replace(/^[-•]\s+/, ""));
+    else { flush(); html += `<p>${svInline(l)}</p>`; }
+  });
+  flush();
+  return html;
+}
+
+// Bold, links, @mentions and #hashtags
+function svInline(s) {
+  // Masked text "****" stays as written (otherwise it reads as empty bold and disappears)
+  return mdInline(s.replace(/\*{4}/g, "\\*\\*\\*\\*")).replace(/(^|[\s(])([@#][\wÀ-ÿ]+)/g, '$1<span class="svtag">$2</span>');
+}
+
+/* ==========================================================================
+ * Under the map: topic and theme tables, topic by country table
+ * ========================================================================== */
+function svCharts(C) {
+  return `${svTopicTable(C)}
+  ${svHeat()}`;
+}
+
+// Rows of a count table: every index with N1 or N2, largest N1 first, then largest N2
+function svRows(n1, n2) {
+  const ks = [...new Set([...Object.keys(n1), ...Object.keys(n2)])].map(Number);
+  return ks.sort((a, b) => (n1[b] || 0) - (n1[a] || 0) || (n2[b] || 0) - (n2[a] || 0));
+}
+
+const svNum = n => (n || 0).toLocaleString();
+
+// Posts by topic (N1, N2 and N1 + N2), largest N1 first. A topic row opens to show its themes;
+// its name opens it on the map. Noise topics are one row, then the grand total.
+function svTopicTable(C) {
+  const noise = svNoise();
+  const n2 = svN2();
+  const two = !!V.hasDupes;
+  const rows = svRows(C.topic, n2.topic);
+  // Calculate totals EXCLUDING noise
+  const total = rows.reduce((n, t) => n + (C.topic[t] || 0), 0);
+  const total2 = svDupes().length; 
+  const max = Math.max(1, ...rows.map(t => C.topic[t] || 0));
+  const cnt = (a, b) => `<td class="num">${svNum(a)}</td>${two ? `<td class="num">${svNum(b)}</td><td class="num">${svNum((a || 0) + (b || 0))}</td>` : ""}`;
+
+  const topicRow = t => {
+    const open = SV.rows.includes(t);
+    const n1T = {};
+    const n2T = {};
+    Object.keys(C.theme).forEach(k => { const [a, h] = k.split(":").map(Number); if (a === t) n1T[h] = C.theme[k]; });
+    Object.keys(n2.themeIn).forEach(k => { const [a, h] = k.split(":").map(Number); if (a === t) n2T[h] = n2.themeIn[k]; });
+    const themes = svRows(n1T, n2T);
+    return `<tr class="tp">
+        <td><span class="svtn">
+          ${themes.length ? `<button class="svtog" data-svrow="${t}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} themes of ${esc(V.topics[t])}">${open ? "▼" : "▶"}</button>` : `<span class="svtog"></span>`}
+          <i style="background:${svColour(t)}"></i>
+          <button class="lnk" data-svbar="${t}">${esc(V.topics[t])}</button>
+          ${V.tabs ? edBtn({ t: "ren", tabs: [V.tabs.posts, V.tabs.dupes].filter(Boolean), col: "topic", colName: "topic", from: V.topics[t], title: "Rename topic" }, "Rename") : ""}
+        </span></td>
+        <td class="bar"><span><b style="width:${(100 * (C.topic[t] || 0) / max).toFixed(1)}%;background:${svColour(t)}"></b></span></td>
+        ${cnt(C.topic[t], n2.topic[t])}
+      </tr>
+      ${open ? themes.map(h => `<tr class="th"><td>${esc(V.themes[h])}${V.tabs ? edBtn({ t: "ren", tabs: [V.tabs.posts, V.tabs.dupes].filter(Boolean), col: "consolidated theme", colName: "Consolidated theme", from: V.themes[h], where: { col: "topic", val: V.topics[t], label: V.topics[t] }, title: "Rename theme" }, "Rename") : ""}</td><td class="bar"></td>${cnt(n1T[h], n2T[h])}</tr>`).join("") : ""}`;
+  };
+
+  return `<section class="svcard" id="svtopics">
+    <div class="svthead">
+      <div>
+        <h2>${esc(svW())} by topic</h2>
+        <p class="muted sub">${esc(S.vc || "All countries")} · select a topic to open it on the map</p>
+      </div>
+    </div>
+    <div class="tw"><table class="svtab svtopics">
+      <thead><tr><th>Topic</th><th class="bar"></th><th class="num">N1<small>${svN1Text()}</small></th>${two ? `<th class="num">N2<small>${svN2Text()}</small></th><th class="num">N1 + N2<small>${svN12Text()}</small></th>` : ""}</tr></thead>
+      <tbody>
+        ${rows.map(topicRow).join("")}
+        ${n2.none ? `<tr class="noise"><td>No topic in the sheet</td><td class="bar"></td>${cnt(0, n2.none)}</tr>` : ""}
+      </tbody>
+      <tfoot><tr><th>Grand total</th><th class="bar"></th><th class="num">${svNum(total)}</th>${two ? `<th class="num">${svNum(total2)}</th><th class="num">${svNum(total + total2)}</th>` : ""}</tr></tfoot>
+    </table></div>
+  </section>`;
+}
+
+// Topic by country table, shaded by count. Counts are N1 + N2 (noise not included);
+// the topics with the most N1 + N2 posts are shown (Config "Share of voice heat map topics", default 10)
+function svHeat() {
+  const cell = {};
+  const sum = {};
+  const add = (t, c) => {
+    const k = t + ":" + c;
+    cell[k] = (cell[k] || 0) + 1;
+    sum[t] = (sum[t] || 0) + 1;
+  };
+  V.posts.forEach(p => add(p[2], p[1]));
+  if (V.hasDupes) V.dupes.forEach(d => { if (d[1] >= 0) add(d[1], d[0]); });
+  const top = Object.keys(sum).map(Number).sort((a, b) => sum[b] - sum[a]).slice(0, wording("voiceHeatTopics"));
+  const max = Math.max(1, ...Object.values(cell));
+
+  return `<section class="svcard">
+    <h2>${esc(svW())} by topic and country</h2>
+    <p class="muted sub">Where each topic is being discussed. Darker cells have more ${esc(svW())}.</p>
+    <p class="muted sub svheatnote"><b>Note:</b> Cell counts considered for the heat map are from N1 + N2 (total valid ${esc(svW())} excluding noise).</p>
+    <div class="tw"><table class="svheat">
+      <thead><tr><th></th>${V.countries.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>${top.map(t => `<tr>
+        <th scope="row"><button class="lnk" data-svbar="${t}">${esc(V.topics[t])}</button></th>
+        ${V.countries.map((c, ci) => {
+          const n = cell[t + ":" + ci] || 0;
+          const a = n / max;
+          return `<td style="background:color-mix(in srgb, var(--blue) ${Math.round(6 + 80 * a)}%, #fff);color:${a > .45 ? "#fff" : "var(--ink)"}">${n}</td>`;
+        }).join("")}
+      </tr>`).join("")}</tbody>
+    </table></div>
+  </section>`;
+}
+
+// After the page is drawn, the map is fitted to its box
+PAGE_READY.sov = svFit;
+
+/* ==========================================================================
+ * Events
+ * ========================================================================== */
+function svToggle(t, only) {
+  if (only) SV.open = [t];
+  else SV.open = SV.open.includes(t) ? SV.open.filter(x => x !== t) : [...SV.open, t];
+}
+
+document.addEventListener("click", e => {
+  const r = e.target.closest("[data-svrow]");
+  if (r) {
+    const t = +r.dataset.svrow;
+    SV.rows = SV.rows.includes(t) ? SV.rows.filter(x => x !== t) : [...SV.rows, t];
+    $("#svtopics").outerHTML = svTopicTable(svCounts(svPosts()));
+    const again = $(`#svtopics [data-svrow="${t}"]`);
+    if (again) again.focus();
+    return;
+  }
+  const b = e.target.closest("[data-svt],[data-svh],[data-svx],[data-svz],[data-svbar],[data-svall],[data-svroot],[data-svload],[data-svfull],[data-svtr],[data-svkw]");
+  if (!b) return;
+  const d = b.dataset;
+
+  if (d.svx != null) {
+    const t = +d.svx;
+    svToggle(t);
+    svRedraw(SV.open.includes(t) ? { t } : null);
+  }
+  else if (d.svt != null) {
+    const t = +d.svt;
+    if (!SV.open.includes(t) && $("#mmcanvas")) {
+      // a topic beyond the first few is drawn only when the map lists every topic
+      if (svCounts(svPosts()).topics.indexOf(t) >= SV_TOP_TOPICS) SV.all = true;
+      svToggle(t);
+      svRedraw();
+    }
+    svOpenPanel({ kind: "topic", t });
+    svFocus({ t });
+  }
+  else if (d.svh) {
+    const [t, h] = d.svh.split(":").map(Number);
+    svOpenPanel({ kind: "theme", t, h });
+    svFocus({ t, h });
+  }
+  else if (d.svroot) svOpenPanel({ kind: "root" });
+  else if (d.svbar != null) {
+    // From the bar or the table: the map shows this topic open, alone
+    const t = +d.svbar;
+    const C = svCounts(svPosts());
+    if (C.topics.indexOf(t) >= SV_TOP_TOPICS) SV.all = true;
+    svToggle(t, true);
+    svRedraw({ t });
+    jump("mmbox");
+  }
+  else if (d.svall) {
+    // "+N more" on the map, or "Other" in the bar: the map lists every topic
+    SV.all = true;
+    svRedraw();
+    if (!b.closest("#mmbox")) jump("mmbox");
+  }
+  else if (d.svz === "expand") { SV.all = true; SV.open = svCounts(svPosts()).topics; svRedraw(); }
+  else if (d.svz === "collapse") { SV.all = false; SV.open = []; svRedraw(); }
+  else if (d.svz === "in") svZoom(1.4);
+  else if (d.svz === "out") svZoom(1 / 1.4);
+  else if (d.svz === "fit") svFit();
+  else if (d.svload) svMorePosts();
+  else if (d.svfull) {
+    $$(".svtext", b.closest(".svpost")).forEach(x => x.classList.remove("clamp"));
+    b.remove();
+  }
+  else if (d.svtr) {
+    const a = b.closest(".svpost");
+    const on = b.getAttribute("aria-expanded") === "true";
+    $(".svo", a).hidden = !on;
+    $(".svt", a).hidden = on;
+    b.setAttribute("aria-expanded", !on);
+    b.textContent = on ? "Show translation" : "Show original";
+  }
+});
+
+document.addEventListener("change", e => {
+  if (!e.target.dataset.svc) return;
+  S.vc = e.target.value;
+  const y = scrollY;
+  render();
+  scrollTo(0, y);
+});
+</script>
+
+<style>
+/* Share of voice page */
+.sov .eyebrow {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--blue);
+}
+
+.svhead h1 {
+  font-size: 32px;
+  color: var(--navy);
+  letter-spacing: -.02em;
+  margin-top: 4px;
+}
+
+.svhead p {
+  margin: 4px 0 0;
+}
+
+.svintro {
+  max-width: 52em;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.svkpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin: 22px 0;
+}
+
+.svk {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+
+.svk .l {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.svk .v {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.25;
+}
+
+.svk .n {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.svcard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px 22px;
+  margin-bottom: 18px;
+}
+
+.svcard h2 {
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.svcard .sub {
+  margin: 2px 0 14px;
+  font-size: 13.5px;
+}
+
+/* the N1 + N2 note under the heatmap subtitle sits close to it */
+.svcard .svheatnote {
+  margin-top: -10px;
+}
+
+.svtitle {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.svtitle span {
+  font-size: 13.5px;
+}
+
+.svbar {
+  display: flex;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  gap: 2px;
+}
+
+.svseg {
+  border: 0;
+  padding: 0 10px;
+  min-width: 6px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--navy);
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.svseg span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.svseg:hover,
+.svseg:focus-visible {
+  filter: brightness(1.08);
+  box-shadow: inset 0 0 0 2px var(--navy);
+}
+
+.svkeys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 12px;
+}
+
+.svkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+span.svkey {
+  cursor: default;
+}
+
+.svkey i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.svkey b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Mind map box: a light card with a dot grid */
+/* Full width of the window (wider than the page column) and nearly the window's height */
+.mmbox {
+  position: relative;
+  width: calc(100vw - 48px);
+  margin: 8px 0 24px calc(50% - 50vw + 24px);
+  height: max(520px, calc(100vh - 110px));
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--blue) 16%, transparent) 1px, transparent 1.5px) 0 0 / 22px 22px,
+    linear-gradient(180deg, #fff, var(--tint));
+  overflow: hidden;
+}
+
+.mmtop {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  background: rgba(255, 255, 255, .92);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Country filter: a tinted, outlined control so it stands out from the map */
+.mmsel {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px 5px 14px;
+  background: var(--tint);
+  border: 1.5px solid var(--blue);
+  border-radius: 10px;
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 8px rgba(11, 65, 205, .12);
+}
+
+.mmsel select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%230b41cd' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center;
+  color: var(--navy);
+  border: 1px solid var(--blue);
+  border-radius: 7px;
+  padding: 7px 36px 7px 12px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  min-width: 220px;
+  cursor: pointer;
+}
+
+.mmsel select:hover {
+  background-color: var(--tint);
+}
+
+.mmsel select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.mmhelp {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mmstage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.mmstage.drag {
+  cursor: grabbing;
+}
+
+.mmcanvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transition: transform .35s ease;
+}
+
+.mmstage.drag .mmcanvas {
+  transition: none;
+}
+
+.mmedges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+
+.mmedges path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--blue) 35%, #fff);
+  stroke-width: 1.5;
+}
+
+/* Nodes: white cards with a colour bar; the root is solid blue; the open one is outlined */
+.mmn {
+  position: absolute;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(16, 32, 72, .06);
+}
+
+.mmn i {
+  width: 4px;
+  height: 26px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--blue);
+}
+
+.mmn .t {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.mmn .c {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--navy);
+  background: var(--tint);
+  border-radius: 999px;
+  padding: 1px 10px;
+}
+
+.mmn:hover,
+.mmn:focus-visible {
+  border-color: var(--blue);
+}
+
+.mmn.on {
+  border: 2px solid var(--blue);
+  background: var(--tint);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--blue) 22%, transparent);
+}
+
+.mmn.on .c {
+  background: #fff;
+}
+
+.mmn.root {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+
+.mmn.root i {
+  background: #fff;
+}
+
+.mmn.root .c {
+  background: rgba(255, 255, 255, .2);
+  color: #fff;
+}
+
+.mmn.theme {
+  font-weight: 500;
+}
+
+.mmn.more {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+  color: var(--blue);
+}
+
+.mmx {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--blue);
+  background: #fff;
+  color: var(--blue);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.mmx:hover {
+  background: var(--blue);
+  color: #fff;
+}
+
+.mmtools {
+  position: absolute;
+  z-index: 2;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mmtools button {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--blue);
+  font-size: 18px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(16, 32, 72, .08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.mmtools button:hover {
+  border-color: var(--blue);
+}
+
+/* Side panel */
+.svcrumb {
+  margin-bottom: 10px;
+}
+
+/* Back to the level above: a clear button, not a text link */
+.svback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 12px 5px 9px;
+  border: 1px solid var(--blue);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svback span {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.svback:hover,
+.svback:focus-visible {
+  background: var(--blue);
+  color: #fff;
+}
+
+/* side panel title: the space the N1 / N2 lines used to give */
+.svtitle {
+  padding-bottom: 14px;
+}
+
+.svlab {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 6px 0 10px;
+}
+
+.svchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.svchips button {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.svchips button:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.svchips b {
+  color: var(--muted);
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.svpost {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 14px;
+}
+
+.svph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.svtext {
+  font-size: 15.5px;
+  line-height: 1.7;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.svtext p {
+  margin: 0 0 10px;
+}
+
+.svtext ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.svtext.clamp {
+  max-height: 16em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 70%, transparent);
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+
+.svtag {
+  color: var(--blue);
+}
+
+/* "Show translation" on a tweet: at the right end of its header, bold as in the report verbatims */
+.svph .svtr {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--blue);
+}
+
+.svlabt {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.svload {
+  width: 100%;
+  margin: 4px 0 20px;
+}
+
+/* topic and theme tables */
+.svtab {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.svtab th,
+.svtab td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.svtab th:not(:first-child),
+.svtab td:not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+}
+
+.svtab thead th {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.svtab tbody td:not(:first-child) {
+  font-weight: 600;
+}
+
+.svtab .lnk {
+  color: var(--ink);
+  text-decoration: none;
+  text-align: left;
+}
+
+.svnote {
+  margin: -8px 0 22px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* The notes: one bulleted list under "Notes", each note its own bullet with space between them */
+.svnoteh {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.svnotes {
+  margin: 0;
+  padding-left: 20px;
+  max-width: 62em;
+  line-height: 1.55;
+}
+
+.svnotes li {
+  margin: 0 0 10px;
+  padding-left: 2px;
+}
+
+/* the written notes stay in italics, as before; the N1 / N2 definitions stay upright */
+.svnotes li + li {
+  font-style: italic;
+}
+
+.svnotes li:last-child {
+  margin-bottom: 0;
+}
+
+.svnotes li::marker {
+  color: var(--navy);
+}
+
+.svnote b {
+  color: var(--navy);
+}
+
+/* Posts by topic: one table, topics open to show their themes */
+.svthead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.svtopics th.num small {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: normal;
+}
+
+.svtopics th.num,
+.svtopics td.num {
+  min-width: 90px;
+}
+
+/* the N1 / N2 definitions are a sentence long: wide enough to read in a few lines */
+@media (min-width: 700px) {
+  .svtopics th.num,
+  .svtopics td.num {
+    min-width: 150px;
+  }
+}
+
+.svtopics th.bar,
+.svtopics td.bar {
+  width: 26%;
+  min-width: 120px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.svtopics td.bar span {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.svtopics td.bar b {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+}
+
+.svtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.svtn i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.svtog {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+button.svtog:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+span.svtog {
+  border-color: transparent;
+  background: none;
+}
+
+.svtopics tr.th td {
+  background: var(--tint);
+  font-size: 13px;
+  color: var(--muted);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.svtopics tr.th td:first-child {
+  padding-left: 60px;
+}
+
+.svtopics tr.th td.num {
+  font-weight: 500;
+}
+
+.svtab tr.noise td {
+  color: var(--muted);
+}
+
+.svtab tfoot th {
+  color: var(--navy);
+  border-bottom: 0;
+  border-top: 2px solid var(--line);
+}
+
+/* Share of voice details under the title */
+.svquery {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  margin: -8px 0 22px;
+  padding: 16px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.svquery .ql {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.svquery .svcopy {
+  flex: none;
+  margin-left: auto;
+  align-self: flex-start;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--navy);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.svquery .svcopy:hover {
+  background: var(--tint);
+}
+
+.svquery code {
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 2.1;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* quoted terms: soft pills; AND / OR / NOT: small coloured words; brackets: muted */
+.svquery .qt {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--navy);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.svquery .qo {
+  margin: 0 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .06em;
+}
+
+.svquery .qor {
+  color: var(--muted);
+}
+
+.svquery .qand {
+  color: #b45309;
+}
+
+.svquery .qnot {
+  color: #b42318;
+}
+
+.svquery .qp {
+  font-weight: 700;
+  color: #b45309;
+}
+
+@media (max-width: 600px) {
+  .svquery {
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+  }
+}
+
+.svmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px 24px;
+  margin-top: 14px;
+}
+
+/* each detail as wide as its text, with the same space between them */
+.svmeta dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 44px;
+  margin: 0;
+  flex: 1 1 520px;
+}
+
+.svmeta dl > div {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.svmeta dt {
+  font-size: 12px;
+  color: var(--blue);
+  font-weight: 700;
+}
+
+.svmeta dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  min-height: 1.4em;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+.svheat {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-size: 14px;
+}
+
+.svheat th {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+
+.svheat th[scope=row] {
+  text-align: left;
+  font-weight: 500;
+}
+
+.svheat th[scope=row] .lnk {
+  color: var(--ink);
+  text-decoration: none;
+  text-align: left;
+}
+
+.svheat td {
+  text-align: center;
+  border-radius: 6px;
+  padding: 8px;
+  min-width: 90px;
+  font-weight: 600;
+}
+
+@media (max-width: 1000px) {
+  .svkpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }}
+
+@media (max-width: 600px) {
+  .mmhelp {
+    display: none;
+  }
+  .mmbox {
+    height: 75vh;
+    width: calc(100vw - 24px);
+    margin-left: calc(50% - 50vw + 12px);
+  }
+  .mmtools {
+    flex-direction: row;
+    right: 12px;
+    bottom: 12px;
+    gap: 6px;
+  }
+  .mmtools button {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+}
+</style>
+
+

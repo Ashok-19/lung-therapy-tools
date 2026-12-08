@@ -1,0 +1,249 @@
+
+
+<script>
+/* ==========================================================================
+ * Export PDF (Country reports page): one button in the report bar opens the open report
+ * as a print-ready page in a tab of its own, not linked to the dashboard, so the dashboard
+ * keeps working while the print dialog is open. The tab's "Save as PDF" button opens the
+ * browser's print dialog (as Ctrl+P does), where it can be saved as PDF or printed.
+ * The page follows the dashboard's order, structure and formatting: the sections,
+ * subsections and groups, and under them each insight as the page draws it (insight line,
+ * points, cohort details, notes, tables and figures), with its source markers below it,
+ * each linked to its source. Evidence (verbatims, translations, verbatim headings) is left out.
+ * A References section at the end lists every cited source: its number, name and link.
+ * If the browser would block the new tab, a pop-up offers a link that opens it.
+ * ========================================================================== */
+
+// The Export PDF button (drawn in the report bar by page-country.html)
+const exButton = () => `<button class="btn exbtn" data-expdf="1"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5v10M5.5 8.5l4.5 4.5 4.5-4.5M3 15.5v2h14v-2"/></svg><span>Export PDF</span></button>`;
+
+const exToday = () => {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+};
+const exLongDate = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+// The document title is the file name the browser suggests when saving as PDF
+const exTitle = r => [repName(r), r.country ? "Country report" : "Report", exToday()].join(" - ").replace(/[\\/:*?"<>|]+/g, " ");
+
+// Loads every figure of the report (FIGS in main.html), so the print page has them all
+function exLoadFigs(ids) {
+  return Promise.all(ids.map(figGet));
+}
+
+// The figures the exported lines show (insight figures only, not evidence ones)
+function exFigIds(r) {
+  const ids = [];
+  r.items.forEach(x => reportParts(x).main.forEach(b => {
+    if (b.k === "image") (byId(b.e) || { im: [] }).im.forEach(id => { if (!ids.includes(id)) ids.push(id); });
+  }));
+  return ids;
+}
+
+// One insight as the page draws it, without its evidence: the main lines, then the source markers
+function exItem(x) {
+  const { main, pills } = reportParts(x);
+  return `<li class="ri ${isIntro(x) ? "rintro" : ""}"><div class="rmain">${reportMain(x, main)}</div>
+    ${pills.length ? `<div class="rpills">${pills.map(p => reportPill(p.s)).join("")}</div>` : ""}</li>`;
+}
+
+// The report body in page order: numbered sections and subsections, groups and insights
+function exBody(r) {
+  let body = "";
+  let lastSec = null, lastCh = null, lastSub = null, lastGrp = null, si = 0, ci = 0, sn = "";
+  const nums = reportNumbers(r);
+  const num = n => n ? `<span class="rn">${esc(n)}</span>` : "";
+  let open = "";           // closing tag for the insight list in progress
+  let rows = [];           // table-like insights waiting to be drawn as one table
+  const items = r.items.map((x, k) => ({ ...x, k }));
+  const flushRows = () => {
+    if (rows.length > 1) body += reportTable(rows);
+    else if (rows.length) body += `<ul class="rlist">${exItem(rows[0])}</ul>`;
+    rows = [];
+  };
+  const flush = () => { flushRows(); body += open; open = ""; };
+  CUR_REPORT = r;
+  items.forEach(x => {
+    if (x.sec !== lastSec) {
+      flush();
+      if (lastSec !== null) body += `</section>`;
+      si++;
+      ci = 0;
+      sn = nums.sec(si - 1, x.sec);
+      body += `<section class="secx rsec"><h2>${num(sn)}${mdInline(outlineName(x.sec, ""))}</h2>`;
+      lastSec = x.sec; lastCh = null; lastSub = null; lastGrp = null;
+    }
+    if (x.ch !== lastCh) {
+      flush();
+      if (x.ch) { ci++; body += `<div class="chap"><h3 class="rch">${num(nums.ch(sn, ci - 1, x.sec, x.ch))}${mdInline(x.ch)}</h3></div>`; }
+      lastCh = x.ch; lastSub = null; lastGrp = null;
+    }
+    if ((x.sub || "") !== lastSub) {
+      flush();
+      if (x.sub) body += `<div class="chap rsubt"><h3 class="rch">${mdInline(x.sub)}</h3></div>`;
+      lastSub = x.sub || ""; lastGrp = null;
+    }
+    if (x.grp !== lastGrp) {
+      flush();
+      if (x.grp) body += `<h4 class="rgrp">${mdInline(x.grp)}</h4>`;
+      lastGrp = x.grp;
+    }
+    if (isTableRow(x)) {
+      body += open;
+      open = "";
+      rows.push(x);
+      return;
+    }
+    flushRows();
+    if (!open) { body += `<ul class="rlist">`; open = `</ul>`; }
+    body += exItem(x);
+  });
+  flush();
+  if (lastSec !== null) body += `</section>`;
+  return body;
+}
+
+// References: every source the exported insights cite, once each, by source number
+// (sources without a number after them), with its name and link
+function exRefs(r) {
+  const refs = [];
+  r.items.forEach(x => reportParts(x).pills.forEach(p => { if (!refs.some(q => q.key === p.key)) refs.push(p); }));
+  if (!refs.length) return "";
+  const num = p => { const n = parseFloat(p.s.sn); return isNaN(n) ? Infinity : n; };
+  refs.sort((a, b) => num(a) - num(b));
+  const rows = refs.map(({ s }) => {
+    const meta = s.s != null ? SRC[s.s] : null;
+    const name = (meta && meta.title) || s.st || "";
+    const link = s.sl || srcUrl(s.s);
+    return `<li>${s.sn ? `<b class="exrn">Source ${esc(s.sn)}</b>` : ""}${name ? `<span class="exrt">${mdInline(name)}</span>` : ""}${link ? `<a class="exrl" href="${esc(link)}">${esc(link)}</a>` : ""}</li>`;
+  }).join("");
+  return `<section class="secx rsec exrefs"><h2>References</h2><ol class="exref">${rows}</ol></section>`;
+}
+
+// The whole print page: the dashboard's own styles, then print settings
+function exPage(r) {
+  // Source markers are plain links here, whatever the Show source panel setting
+  const panel = PANEL;
+  PANEL = false;
+  let body;
+  try {
+    body = exBody(r);
+  } finally {
+    PANEL = panel;
+  }
+  const styles = [...document.querySelectorAll("style")].map(s => s.outerHTML).join("\n");
+  const fonts = [...document.querySelectorAll('link[rel="stylesheet"]')].map(l => l.outerHTML).join("\n");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <title>${esc(exTitle(r))}</title>
+    <base target="_blank">
+    ${fonts}
+    ${styles}
+    <style>
+      @page { size: A4; margin: 16mm 14mm; }
+      html, body { background: #fff; }
+      body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .exdoc { max-width: 820px; margin: 0 auto; padding: 24px; }
+      .exdoc .rtitle { margin-bottom: 2px; }
+      .exmeta { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+      .exdoc .ri { cursor: default; padding-top: 6px; padding-bottom: 6px; }
+      .exdoc .ri:hover { background: none; }
+      .exdoc .figbtn { cursor: default; border: 0; padding: 0; background: none; }
+      .exdoc .zhint { display: none; }
+      .exdoc .rtblw { overflow: visible; }
+      .exdoc .rtbl { min-width: 0; }
+      .exdoc .rtbl thead th { position: static; }
+      .exdoc .secx { scroll-margin: 0; }
+      .exdoc h2, .exdoc h3, .exdoc h4 { break-after: avoid; page-break-after: avoid; }
+      .exdoc .rfx, .exdoc .rtbl tr, .exdoc .rpills { break-inside: avoid; page-break-inside: avoid; }
+      .exref { list-style: none; margin: 0; padding: 0; font-size: 13.5px; line-height: 1.5; }
+      .exref li { margin: 0 0 10px; break-inside: avoid; page-break-inside: avoid; }
+      .exref .exrn { margin-right: 6px; color: var(--navy); }
+      .exref .exrl { display: block; color: var(--blue); word-break: break-all; }
+      /* Tables fit the page width: no scroll box, columns share the width, long words wrap,
+         and the text gets smaller the more columns a table has */
+      .exdoc .tw, .exdoc .rfxt { overflow: visible; max-height: none; }
+      .exdoc .rfx { padding: 10px 10px 8px; }
+      .exdoc table.vt { width: 100%; table-layout: auto; font-size: 11px; }
+      .exdoc table.vt th, .exdoc table.vt td { min-width: 0; padding: 4px 5px; overflow-wrap: break-word; word-break: normal; hyphens: auto; }
+      .exdoc table.vt:has(th:nth-child(6)) { font-size: 9.5px; }
+      .exdoc table.vt:has(th:nth-child(8)) { font-size: 8.5px; }
+      .exdoc table.vt thead { display: table-header-group; }
+      .exdoc table.vt tr { break-inside: avoid; page-break-inside: avoid; }
+      /* A table may run over pages (its header row repeats); only a table row stays whole */
+      .exdoc .rfx:has(table) { break-inside: auto; page-break-inside: auto; }
+      .exdoc .rfx figcaption { break-after: avoid; page-break-after: avoid; }
+      @media print { .exdoc { padding: 0; max-width: none; } }
+      /* The bar with the Save as PDF button: on screen only */
+      .exbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
+        padding: 10px 24px; background: #fff; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+      @media print { .exbar { display: none; } }
+    </style>
+  </head><body>
+    <div class="exbar"><button class="btn" type="button" onclick="window.print()">Save as PDF</button>
+      <span>In the print dialog, choose "Save as PDF" as the destination.</span></div>
+    <main class="exdoc rdoc">
+      <h1 class="rtitle">${esc(repName(r))}</h1>
+      <p class="exmeta">${r.country ? "Country report · " : ""}Exported on ${esc(exLongDate())}</p>
+      ${body}
+      ${exRefs(r)}
+    </main>
+  </body></html>`;
+}
+
+// The print page as a file in the browser's memory (a blob link), so it can open in a tab of its own.
+// The previous one is released when a new one is made.
+let exUrl = "";
+function exBlobUrl(html) {
+  if (exUrl) URL.revokeObjectURL(exUrl);
+  exUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  return exUrl;
+}
+
+// Opens the print page in a new tab that is not linked to the dashboard ("noopener"): the browser
+// then runs it on its own, and its print dialog does not pause the dashboard. The browser allows a new
+// tab only shortly after a click, so when preparing took longer a pop-up offers a link that opens it.
+function exOpen(url) {
+  const ua = navigator.userActivation;
+  if (!ua || ua.isActive) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  openPop("Export PDF", `<p>The report is ready to print.</p>
+    <p><a class="btn" data-exopen="1" href="${esc(url)}" target="_blank" rel="noopener">Open the print view</a></p>`);
+}
+
+document.addEventListener("click", e => {
+  // The pop-up's link opens the print tab by itself; the pop-up then closes
+  if (e.target.closest("[data-exopen]")) { setTimeout(closePop, 0); return; }
+  const b = e.target.closest("[data-expdf]");
+  if (!b || b.disabled) return;
+  const r = REPORTS.find(x => x.name === S.country && x.items) || REPORTS.find(x => x.items);
+  if (!r) return;
+  const label = $("span", b);
+  b.disabled = true;
+  label.textContent = "Preparing…";
+  const done = () => { b.disabled = false; label.textContent = "Export PDF"; };
+  exLoadFigs(exFigIds(r))
+    .then(() => exOpen(exBlobUrl(exPage(r))))
+    .then(done, err => {
+      done();
+      openPop("Export PDF", `<p>The report could not be prepared: ${esc(err && err.message || err)}</p>`);
+    });
+});
+</script>
+
+<style>
+/* Export PDF button: an icon and its label */
+.exbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.exbtn[disabled] {
+  opacity: .7;
+  cursor: progress;
+}
+</style>
+
+

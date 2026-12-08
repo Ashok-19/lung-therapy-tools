@@ -1,0 +1,79 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <base target="_top">
+  <title><?= cfg.title ?></title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <?!= include('styles') ?>
+</head>
+
+<body>
+  <header class="top">
+    <div class="topin">
+      <div class="brand"><?= cfg.title ?><span><?= cfg.subtitle ?></span></div>
+      <!-- Page buttons come from the Page table of the Config tab -->
+      <nav class="tabs" aria-label="Pages"></nav>
+      <div class="search">
+        <input id="q" type="search" placeholder="Search insights" aria-label="Search">
+        <div class="sres" id="sres" role="listbox"></div>
+      </div>
+      <img class="logo" alt="" hidden>
+    </div>
+  </header>
+
+  <main><p style="padding:24px">Loading the dashboard…</p></main>
+  <div class="scrim"></div>
+  <aside class="drawer" aria-hidden="true" aria-label="Details"></aside>
+
+  <!-- Shows any script error at the top of the page instead of a blank screen -->
+  <script>
+    window.onerror = function (msg, url, line) {
+      var main = document.querySelector('main');
+      if (main) {
+        main.insertAdjacentHTML('afterbegin',
+          '<div style="margin:16px;padding:12px;border:1px solid #c00;color:#900;background:#fff5f5">' +
+          'Dashboard error: ' + String(msg).replace(/</g, '&lt;') + ' (line ' + line + ')</div>');
+      }
+    };
+  </script>
+
+  <!-- Page scripts. They are held back until the data arrives (see includeScript in Code.gs).
+       Load order matters: main first, then the pages. -->
+  <?!= includeScript('mapdata') ?>
+  <?!= includeScript('main') ?>
+  <?!= includeScript('page-home') ?>
+  <?!= includeScript('page-insights') ?>
+  <?!= includeScript('page-country') ?>
+  <?!= includeScript('page-compare') ?>
+  <?!= includeScript('page-voice') ?>
+  <?!= includeScript('page-export') ?>
+  <? if (editor) { ?><?!= includeScript('edit') ?><? } ?>
+
+  <!-- Fetches the published sheet data (Config tab settings in DATA.cfg), then runs the
+       page scripts in order and starts the app -->
+  <script>
+    google.script.run
+      .withSuccessHandler(function (json) {
+        window.DATA = JSON.parse(json);
+        document.querySelectorAll('script.later').forEach(function (held) {
+          var run = document.createElement('script');
+          run.textContent = held.textContent;
+          held.replaceWith(run);
+        });
+        start();
+      })
+      .withFailureHandler(function (err) {
+        document.querySelector('main').innerHTML =
+          '<p style="padding:24px;color:#900">The dashboard data could not be loaded: ' +
+          String(err && err.message || err).replace(/</g, '&lt;') + '</p>';
+      })
+      .pageData();
+  </script>
+</body>
+</html>
+
+

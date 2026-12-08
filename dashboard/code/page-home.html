@@ -1,0 +1,1248 @@
+
+<script>
+/* ==========================================================================
+ * Home page, top to bottom:
+ *   1. Hero: title, lead and counts, the region map with the focus countries
+ *      (insight counts on the map) and the chosen country's key highlights or executive summary
+ *   2. Brief: the "brief section" rows of the Config tab, one tab each
+ *   3. Key highlights: insights given a "Home highlight" rank in Insight-details
+ *   4. Project analytics: counts and charts built from the published data
+ * All text comes from the Config tab; all numbers from the published data.
+ * ========================================================================== */
+
+// "A, B and C"
+const listText = arr => arr.length < 2 ? arr.join("") : arr.slice(0, -1).join(", ") + " and " + arr[arr.length - 1];
+
+// Home counts only what the dashboard shows. With the Insights page shown: its insights plus the
+// reports that are not country reports. With it hidden: every insight of the reports on the Country
+// reports page, each once; its geography is the report name when that is a Config country, else Global,
+// its section the Config section Publish matched it to (hs, from the Report section table)
+let HOME_FROM_REPORTS, HOME_REPORTS, HOME_ITEMS, SCOPE_COUNT, HOME_SECS;
+onData(() => {
+  HOME_FROM_REPORTS = !hasPage("ins");
+  HOME_REPORTS = REPORTS.filter(r => r.items && (HOME_FROM_REPORTS ? hasPage("cty") : !r.country));
+  // Counted insights as { sec, c }
+  HOME_ITEMS = HOME_FROM_REPORTS
+    ? HOME_REPORTS.flatMap(r => {
+      const c = CFG.countries.some(x => x.name === r.name) ? r.name : wording("globalName");
+      return r.items.map(it => ({ sec: it.hs || it.sec, c }));
+    })
+    : INS.map(x => ({ sec: x.sec, c: x.c }));
+  // Insights per geographic scope ("Costa Rica", "Global"...)
+  SCOPE_COUNT = {};
+  HOME_ITEMS.forEach(x => { SCOPE_COUNT[x.c] = (SCOPE_COUNT[x.c] || 0) + 1; });
+  // Sections on Home: Config order, then any report section the Report section table leaves unmatched
+  HOME_SECS = [...SECS, ...new Set(HOME_ITEMS.map(x => x.sec).filter(s => !SECS.includes(s)))];
+});
+
+let briefTab = 0;
+
+function home() {
+  return heroSection() + briefSection() + findingsSection() + (CFG.analytics.show === false ? "" : analyticsSection());
+}
+
+/* ==========================================================================
+ * 1. Hero with the map
+ * ========================================================================== */
+
+// Map shape name (mapdata) -> Config country
+let MAP_COUNTRY;
+onData(() => { MAP_COUNTRY = Object.fromEntries(CFG.countries.map(c => [c.map || c.name, c])); });
+
+// A shape's outer box: left, right, top, bottom
+function shapeBox(d) {
+  const xs = [];
+  const ys = [];
+  d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (m, x, y) => { xs.push(+x); ys.push(+y); });
+  return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+}
+
+// Background countries narrower than this (in map units) get no name, so labels never crowd
+const MAP_LABEL_MIN_WIDTH = 100;
+
+// With the Insights page shown, the reports that are not country reports add their insights to the total only
+let INSIGHT_TOTAL, HOME_SRCS, SOURCE_TOTAL;
+onData(() => {
+  INSIGHT_TOTAL = HOME_ITEMS.length + (HOME_FROM_REPORTS ? 0 : HOME_REPORTS.reduce((n, r) => n + r.items.length, 0));
+  // Sources in the stats, for the years and types charts: with the Insights page shown, the Sources tab
+  // plus the counted reports' sources not in it; with it hidden, only the counted reports' sources.
+  // A source not in the Sources tab counts once per link (or number), with no year or type
+  HOME_SRCS = (() => {
+    const keys = new Map(HOME_FROM_REPORTS ? [] : Object.entries(SRC).map(([n, s]) => ["s" + n, s]));
+    HOME_REPORTS.forEach(r => r.items.forEach(it => it.b.forEach(b => {
+      [...(b.src ? [b.src] : []), ...(b.e ? RINS[+b.e.slice(1)].src || [] : [])].forEach(x => {
+        if (x.s != null && SRC[x.s]) keys.set("s" + x.s, SRC[x.s]);
+        else if (x.sl || x.sn) keys.set((HOME_FROM_REPORTS ? "" : r.name) + "|" + (x.sl || x.sn), {});
+      });
+    })));
+    return [...keys.values()];
+  })();
+  SOURCE_TOTAL = HOME_SRCS.length;
+});
+
+function heroSection() {
+  const L = CFG.landing;
+  const stats = [
+    [SOURCE_TOTAL, "Sources"],
+    [INSIGHT_TOTAL, "Insights"],
+    [Object.keys(SCOPE_COUNT).length, "Geographies"]
+  ];
+
+  return `<section class="hhero">
+    <div class="hin">
+      <div class="htext">
+        ${ED.on ? `<div class="edbar">${edMenu("Edit the eyebrow, title, intro or note",
+          edBtn({ t: "set", key: "homeEyebrow", name: "Home eyebrow", title: "Home eyebrow" }, "Edit eyebrow", "edmi") +
+          edBtn({ t: "set", key: "homeTitle", name: "Home title", title: "Home title" }, "Edit title", "edmi") +
+          edBtn({ t: "set", key: "homeIntro", name: "Home intro", title: "Home intro" }, "Edit intro", "edmi") +
+          edBtn({ t: "set", key: "homeNote", name: "Home note", title: "Home note" }, L.note ? "Edit note" : "Add a note", "edmi"), "edit")}
+        </div>` : ""}
+        ${L.eyebrow ? `<div class="heye">${qe({ set: "homeEyebrow" }, esc(L.eyebrow))}</div>` : ""}
+        <h1>${qe(L.title ? { set: "homeTitle" } : { set: "title" }, esc(L.title || CFG.title))}</h1>
+        ${L.lead ? `<p class="hlead">${qe({ set: "homeIntro" }, esc(L.lead))}</p>` : ""}
+        ${L.stats === false ? "" : `<div class="hstats">${stats.map(([n, l]) => `<div><b>${n.toLocaleString()}</b><span>${l}</span></div>`).join("")}</div>`}
+      </div>
+      ${heroMap()}
+      <div class="hcard" id="kpi" aria-live="polite">${countryCard(null)}</div>
+      ${L.note ? `<div class="hnote">${qe({ set: "homeNote" }, homeNote(L.note))}</div>` : ""}
+    </div>
+  </section>`;
+}
+
+// The Home note: markdown (bold, lists, line breaks), or HTML when it starts with a tag, like a brief section
+function homeNote(text) {
+  return /^\s*<(p|div|h[1-6]|ul|ol|table|b|strong|i|em|br|span|a|section|blockquote)\b/i.test(text) ? text : mdHtml(text, "hnp", { merge: true });
+}
+
+function heroMap() {
+  const M = D.map;
+  if (!M) return "<div></div>";
+
+  let back = "";
+  let front = "";
+  let labels = "";
+  Object.entries(M.paths).forEach(([shape, d]) => {
+    const c = MAP_COUNTRY[shape];
+    const [x1, x2, y1, y2] = shapeBox(d);
+    const mid = Math.min(M.W - 40, Math.max(40, (x1 + x2) / 2));
+
+    if (c && c.focus) {
+      // Focus country: highlighted, its insight count under it; select it to read its summary
+      // Show map insight counts: No leaves the count out of the label, tooltip, screen reader name and country card
+      const n = SCOPE_COUNT[c.name] || 0;
+      const counts = (CFG.landing || {}).mapCounts !== false;
+      const name = counts ? `${esc(c.name)}, ${plural(n, "insight")}` : esc(c.name);
+      front += `<path d="${d}" class="mfoc" data-mc="${esc(c.name)}" tabindex="0" role="button"
+        aria-label="${name}"><title>${counts ? `${esc(c.name)}: ${plural(n, "insight")}` : esc(c.name)}</title></path>`;
+      labels += `<text x="${mid.toFixed(1)}" y="${(y2 + 20).toFixed(1)}" class="mlab on" aria-hidden="true">${esc(shape)}${counts ? ` <tspan>${n}</tspan>` : ""}</text>`;
+    } else {
+      // Background country: its name in its middle, when it is large enough
+      back += `<path d="${d}" class="${c ? "mscope" : "mback"}"><title>${esc(c ? c.name : shape)}</title></path>`;
+      if (x2 - x1 >= MAP_LABEL_MIN_WIDTH) {
+        const y = Math.min(M.H - 10, Math.max(16, (Math.max(y1, 0) + Math.min(y2, M.H)) / 2));
+        labels += `<text x="${mid.toFixed(1)}" y="${y.toFixed(1)}" class="mlab" aria-hidden="true">${esc(shape)}</text>`;
+      }
+    }
+  });
+
+  // A margin around the drawing keeps labels at the edges whole
+  return `<div class="hmap">
+    <svg viewBox="-40 -10 ${M.W + 80} ${M.H + 30}" role="group" aria-label="Map of the focus countries">${back}${front}${labels}</svg>
+  </div>`;
+}
+
+// Card next to the map: the country's rows in the Key highlights tab, else its executive summary
+// (Summary rows of its report tab), then links to its report and its insights
+function countryCard(c) {
+  if (!c) {
+    const withReport = FOCUS.filter(f => REPORT_NAMES.includes(f));
+    return `<div class="heye">Explore by country</div>
+      <h3>Choose a country</h3>
+      <p class="muted">Select a highlighted country on the map.${withReport.length ? ` ${esc(listText(withReport))} ${withReport.length > 1 ? "each have their" : "has its"} own ${esc(pageLabel("cty") || "report")}.` : ""}</p>
+      <div class="hq">${FOCUS.map(f => `<button class="btn" data-mcsel="${esc(f)}">${esc(f)}</button>`).join("")}</div>`;
+  }
+
+  const report = REPORTS.find(r => r.name === c && r.items);
+  const summary = (report && report.summary) || [];
+
+  // Rows of the Key highlights tab for this country (Config "Key highlights tab"); none: no highlights shown
+  const kh = ((D.khl || {}).rows || {})[c] || [];
+
+  let body = "";
+  if (kh.length) {
+    body = `<div class="heye">${esc(wording("mapCardLabel"))}</div>
+      <ul class="hlist">${kh.map((h, n) => `<li>${h.l ? `<b>${qe({ kh: c, n, c: "label" }, mdInline(h.l))}:</b> ` : ""}${qe({ kh: c, n, c: "text" }, txt(h.t))}${h.s ? ` <span class="meta">${h.u
+        ? `<a class="srcbtn" href="${esc(h.u)}" target="_blank" rel="noopener">${esc(h.s)}</a>`
+        : `<span class="srcbtn">${esc(h.s)}</span>`}</span>` : ""}</li>`).join("")}</ul>`;
+  } else if (summary.length) {
+    body = `<div class="heye">${esc(wording("summaryLabel"))}</div>
+      <ul class="hlist">${summary.map((p, s) => `<li>${p.l ? `<b>${report ? qe({ r: report.tab, s, f: "l" }, esc(p.l)) : esc(p.l)}:</b> ` : ""}${report ? qe({ r: report.tab, s, f: "t" }, txt(p.t)) : txt(p.t)}</li>`).join("")}</ul>`;
+  }
+
+  return `<h3>${esc(c)}</h3>
+    ${edMenu("Edit " + c + " highlights or summary",
+      ((D.khl || {}).tab ? edBtn({ t: "rows", tab: D.khl.tab, col: "country", val: c, title: c + " key highlights" }, kh.length ? "Edit highlights" : "Add highlights", "edmi") : "") +
+      (report ? edBtn({ t: "rows", tab: report.tab, col: "block", val: "Summary", at: "top", title: c + " executive summary" }, summary.length ? "Edit summary" : "Add a summary", "edmi") : ""), "edit")}
+    ${(CFG.landing || {}).mapCounts === false ? "" : `<div class="muted hcount">${plural(SCOPE_COUNT[c] || 0, "insight")} specific to ${esc(c)}</div>`}
+    ${body}
+    <div class="hacts">
+      ${report && hasPage("cty") ? `<button class="btn pri" data-country="${esc(c)}">Open ${esc(pageLabel("cty"))}</button>` : ""}
+      ${hasPage("ins") ? `<button class="lnk" data-fcountry="${esc(c)}">All ${esc(c)} insights</button>` : ""}
+    </div>`;
+}
+
+function setKpi(c) {
+  const k = $("#kpi");
+  if (!k || k.dataset.c === c) return;
+  k.dataset.c = c;
+  k.innerHTML = countryCard(c);
+  $$(".hmap path[data-mc]").forEach(p => p.classList.toggle("on", p.dataset.mc === c));
+}
+
+document.addEventListener("mouseover", e => {
+  const p = e.target.closest("path[data-mc]");
+  if (p) setKpi(p.dataset.mc);
+});
+
+document.addEventListener("focusin", e => {
+  const p = e.target.closest("path[data-mc]");
+  if (p) setKpi(p.dataset.mc);
+});
+
+document.addEventListener("keydown", e => {
+  const p = e.target.closest && e.target.closest("path[data-mc]");
+  if (!p || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  if (REPORT_NAMES.includes(p.dataset.mc)) {
+    S.country = p.dataset.mc;
+    go("cty");
+  }
+});
+
+/* ==========================================================================
+ * 2. Brief: one tab per "brief section" row of the Config tab
+ * ========================================================================== */
+function briefSection() {
+  const B = CFG.brief;
+  if (!B.length) return "";
+  if (!B[briefTab]) briefTab = 0;
+
+  return `<section class="hbrief" id="brief">
+    <nav class="hbnav" role="tablist" aria-label="Brief">
+      ${B.map((b, i) => `<button role="tab" aria-selected="${i === briefTab}" data-brief="${i}">${esc(b.title)}</button>`).join("")}
+      ${edBtn({ t: "ctab", name: "brief title", title: "Brief" }, "Edit brief")}
+    </nav>
+    <article class="hbcard" id="briefcard" role="tabpanel">${briefCard(B[briefTab])}</article>
+  </section>`;
+}
+
+// The section text from the Config tab: markdown, or HTML when it starts with a tag;
+// "scope lists" adds the Config lists under it
+function briefCard(b) {
+  const body = /^\s*<(p|div|h[1-6]|ul|ol|table|b|strong|i|em|br|span|a|section|blockquote)\b/i.test(b.body) ? b.body : mdHtml(b.body, "hbp", { merge: true });
+  // Quick edit: the Config Brief row by its title (the n-th row with that title)
+  const n = Math.max(0, CFG.brief.filter(x => x.title === b.title).indexOf(b));
+  return `<div class="heye">Brief</div>
+    <h2>${qe({ ct: "brief title", k: b.title, n, c: "brief title" }, esc(b.title))}</h2>
+    ${b.body ? `<div class="hbbody">${qe({ ct: "brief title", k: b.title, n, c: "text" }, coverage(body))}</div>` : ""}
+    ${b.video ? videoBox(b.video) : ""}
+    ${b.lists ? scopeLists() : ""}`;
+}
+
+// A brief section's video: a Drive file link plays in the Drive player; another link is embedded
+// as it is; plain text (e.g. "Video coming soon") shows in the box where the video will be
+function videoBox(v) {
+  const id = (v.match(/\/file\/d\/([\w-]+)/) || v.match(/[?&]id=([\w-]+)/) || [])[1];
+  const url = id ? `https://drive.google.com/file/d/${id}/preview` : /^https?:\/\//i.test(v.trim()) ? v.trim() : "";
+  return url
+    ? `<div class="hvid"><iframe src="${esc(url)}" title="Video" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe></div>`
+    : `<div class="hvid hvidph"><span>${txt(v)}</span></div>`;
+}
+
+// A table cell that only says a coverage status shows it in colour: fully covered green,
+// partial yellow, not covered red
+function coverage(html) {
+  return html.replace(/<td([^>]*)>\s*(?:<b>)?\s*(fully covered|partial(?:ly covered)?|not covered)\s*(?:<\/b>)?\s*<\/td>/gi, (m, at, w) => {
+    const c = /^fully/i.test(w) ? "full" : /^partial/i.test(w) ? "part" : "none";
+    return `<td${at}><span class="cov cov-${c}">${w}</span></td>`;
+  });
+}
+
+// Focus countries, products (by product group) and indications from the Config tab
+function scopeLists() {
+  const pill = (label, small) => `<span class="pill">${esc(label)}${small ? ` <small>${esc(small)}</small>` : ""}</span>`;
+  const groups = {};
+  CFG.products.forEach(p => (groups[p.group || "Products"] = groups[p.group || "Products"] || []).push(p));
+
+  let h = "";
+  if (FOCUS.length) h += `<dt>Countries</dt><dd>${FOCUS.map(c => pill(c)).join("")}</dd>`;
+  Object.entries(groups).forEach(([g, ps]) => {
+    h += `<dt>${esc(g)}</dt><dd>${ps.map(p => pill(p.name, p.company)).join("")}</dd>`;
+  });
+  if (CFG.indications.length) h += `<dt>Indications</dt><dd>${CFG.indications.map(i => pill(i)).join("")}</dd>`;
+  return h ? `<dl class="hscope">${h}</dl>` : "";
+}
+
+// The Instructions button next to the logo: Home, with that brief section open and scrolled into view
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-hinst]")) return;
+  const i = CFG.brief.findIndex(b => sameName(b.title, CFG.instructions));
+  if (i >= 0) briefTab = i;
+  go("home");
+  if (i >= 0) {
+    $$(".hbnav button").forEach(x => x.setAttribute("aria-selected", +x.dataset.brief === i));
+    if ($("#briefcard")) $("#briefcard").innerHTML = briefCard(CFG.brief[i]);
+    jump("brief");
+  }
+});
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-brief]");
+  if (!b) return;
+  briefTab = +b.dataset.brief;
+  $$(".hbnav button").forEach(x => x.setAttribute("aria-selected", x === b));
+  $("#briefcard").innerHTML = briefCard(CFG.brief[briefTab]);
+});
+
+/* ==========================================================================
+ * 3. Key highlights: the top-ranked "Home highlight" insights per section
+ * ========================================================================== */
+function findingsSection() {
+  // Its buttons open the Insights page, so it hides while that page is hidden in Config
+  if (!hasPage("ins")) return "";
+  const rows = D.hl.filter(r => r[1].every(i => INS[i]));
+  if (!rows.length) return "";
+  const H = CFG.highlights;
+
+  let h = `<section class="findings" id="highlights">
+    <h2 class="hsec">${qe({ set: "highlightsTitle", d: "Key highlights" }, esc(H.title || "Key highlights"))}${edBtn({ t: "set", key: "highlightsTitle", name: "Highlights title", title: "Highlights title" }, "Edit title")}${edBtn({ t: "set", key: "highlightsIntro", name: "Highlights intro", title: "Highlights intro" }, "Edit intro")}</h2>
+    ${H.intro ? `<p class="muted hsub">${qe({ set: "highlightsIntro" }, esc(H.intro))}</p>` : ""}`;
+
+  rows.forEach(([sec, ids]) => {
+    const n = INS.filter(x => x.sec === sec).length;
+    h += `<div class="frow">
+      <div>
+        <h3>${esc(SHORT[sec] || sec)}</h3>
+        <div class="q">${esc(QUESTION[sec] || "")}</div>
+        <div class="acts">
+          <button class="btn" data-open="${esc(sec)}">Read this section</button>
+          ${PANEL ? `<button class="lnk" data-prev='${JSON.stringify(ids)}'>Preview the evidence</button>` : ""}
+        </div>
+      </div>
+      <div>
+        <ul class="flist">${ids.map(i => {
+          const x = INS[i];
+          return `<li>${txt(x.t)}<div class="meta">${scopeChip(x.c)}${srcBtn(x)}${ctxBtn(x)}</div></li>`;
+        }).join("")}</ul>
+        ${n < wording("limitedBelow") ? `<div class="thin">${esc(wording("limitedNote"))} (${plural(n, "insight")}).</div>` : ""}
+      </div>
+    </div>`;
+  });
+
+  return h + `</section>`;
+}
+
+// Opens the Insights page at this insight, inside its group
+const ctxBtn = x => `<button class="lnk ctx" data-ctx="${x.id}">See in context</button>`;
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-ctx]");
+  if (!b) return;
+  const x = INS[+b.dataset.ctx];
+  if (x) gotoGroup(x.g, x.id);
+});
+
+/* ==========================================================================
+ * 4. Project analytics
+ * ========================================================================== */
+function analyticsSection() {
+  const A = CFG.analytics;
+  const srcs = HOME_SRCS;
+  const years = srcs.map(s => +s.year).filter(Boolean);
+  const secCount = {};
+  HOME_ITEMS.forEach(x => { secCount[x.sec] = (secCount[x.sec] || 0) + 1; });
+
+  const kpis = [
+    [INSIGHT_TOTAL.toLocaleString(), "Insights captured"],
+    [SOURCE_TOTAL, "Sources reviewed"],
+    [Object.keys(SCOPE_COUNT).length, "Geographies covered"],
+    [HOME_SECS.filter(s => secCount[s]).length, "Analysis sections"],
+    [years.length ? (Math.min(...years) === Math.max(...years) ? Math.min(...years) : `${Math.min(...years)}–${Math.max(...years)}`) : "None", "Publication years"],
+    [new Set(srcs.map(s => s.type).filter(Boolean)).size, "Source types"]
+  ];
+
+  return `<section class="hana" id="analytics">
+    <h2 class="hsec">${qe({ set: "analyticsTitle", d: "Project analytics" }, esc(A.title || "Project analytics"))}${edBtn({ t: "set", key: "analyticsTitle", name: "Analytics title", title: "Analytics title" }, "Edit title")}${edBtn({ t: "set", key: "analyticsIntro", name: "Analytics intro", title: "Analytics intro" }, "Edit intro")}</h2>
+    ${A.intro ? `<p class="muted hsub">${qe({ set: "analyticsIntro" }, esc(A.intro))}</p>` : ""}
+    <div class="akpis">${kpis.map(([v, l]) => `<div class="akpi"><b>${v}</b><span>${l}</span></div>`).join("")}</div>
+    <div class="agrid">
+      ${sectionBars(secCount)}
+      ${yearChart(srcs)}
+    </div>
+    ${coverageTable()}
+  </section>`;
+}
+
+// Insights per section, largest first; a bar opens that section on the Insights page, when it is shown
+function sectionBars(secCount) {
+  const secs = HOME_SECS.filter(s => secCount[s]).sort((a, b) => secCount[b] - secCount[a]);
+  const open = hasPage("ins");
+  const max = secCount[secs[0]] || 1;
+  return `<div class="acard">
+    <h3>Insights by section</h3>
+    <p class="muted asub">Where the evidence concentrates.${open ? " Select a section to read it." : ""}</p>
+    ${secs.map(s => `<${open ? `button class="abar" data-open="${esc(s)}"` : `div class="abar still"`}>
+      <span class="al"><span>${esc(s)}</span><b>${secCount[s]}</b></span>
+      <span class="at"><i style="width:${(100 * secCount[s] / max).toFixed(1)}%"></i></span>
+    </${open ? "button" : "div"}>`).join("")}
+  </div>`;
+}
+
+// Sources per publication year, as a line with each year's count
+function yearChart(srcs) {
+  const by = {};
+  srcs.forEach(s => { if (s.year) by[s.year] = (by[s.year] || 0) + 1; });
+  const ys = Object.keys(by).sort();
+  const noYear = srcs.filter(s => !s.year).length;
+  if (!ys.length) return "";
+
+  const W = 560;
+  const H = 230;
+  const pad = { l: 24, r: 24, t: 30, b: 34 };
+  const max = Math.max(...Object.values(by));
+  const x = i => pad.l + (ys.length === 1 ? (W - pad.l - pad.r) / 2 : i * (W - pad.l - pad.r) / (ys.length - 1));
+  const y = n => pad.t + (1 - n / max) * (H - pad.t - pad.b);
+  const pts = ys.map((yr, i) => [x(i), y(by[yr])]);
+  const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
+  const area = `${line}L${pts[pts.length - 1][0].toFixed(1)},${H - pad.b}L${pts[0][0].toFixed(1)},${H - pad.b}Z`;
+
+  return `<div class="acard">
+    <h3>Sources by year of publication</h3>
+    <p class="muted asub">How recent the evidence is${noYear ? `. ${plural(noYear, "source")} without a year ${noYear === 1 ? "is" : "are"} not shown` : ""}</p>
+    <svg class="aline" viewBox="0 0 ${W} ${H}" role="img" aria-label="Sources by year: ${ys.map(yr => `${yr}: ${by[yr]}`).join(", ")}">
+      <defs><linearGradient id="agrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="var(--blue)" stop-opacity=".28"/><stop offset="1" stop-color="var(--blue)" stop-opacity="0"/>
+      </linearGradient></defs>
+      <line x1="${pad.l}" x2="${W - pad.r}" y1="${H - pad.b}" y2="${H - pad.b}" class="aaxis"/>
+      <path d="${area}" fill="url(#agrad)"/>
+      <path d="${line}" class="aln"/>
+      ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="5"/>
+        <text x="${p[0].toFixed(1)}" y="${(p[1] - 11).toFixed(1)}" class="av">${by[ys[i]]}</text>
+        <text x="${p[0].toFixed(1)}" y="${H - pad.b + 22}" class="ay">${ys[i]}</text>`).join("")}
+    </svg>
+  </div>`;
+}
+
+// Section by geography: insight counts, empty cells marked as gaps. The grid keeps every geography and
+// section of the Insights page data even when only reports are counted, so hidden ones show as None
+function coverageTable() {
+  // Geographies listed under "Analytics geographies counted as global" in Config add to the Global column.
+  // A name also matches its long form with a bracket, so "CCAV" matches "CCAV (Caribbean, ...)"
+  const asGlobal = (CFG.analytics.asGlobal || []).map(g => g.toLowerCase());
+  const geo = c => {
+    const v = String(c).toLowerCase();
+    return asGlobal.some(g => v === g || v.startsWith(g + " (")) ? wording("globalName") : c;
+  };
+  const all = {};
+  INS.forEach(x => { const c = geo(x.c); all[c] = (all[c] || 0) + 1; });
+  Object.keys(SCOPE_COUNT).forEach(c => { all[geo(c)] = Math.max(all[geo(c)] || 0, SCOPE_COUNT[c]); });
+  const geos = Object.keys(all).sort((a, b) =>
+    (FOCUS.includes(a) ? FOCUS.indexOf(a) : 99) - (FOCUS.includes(b) ? FOCUS.indexOf(b) : 99) ||
+    all[b] - all[a]);
+  const insSecs = new Set(INS.map(x => x.sec));
+  const cell = {};
+  let max = 1;
+  HOME_ITEMS.forEach(x => {
+    const k = x.sec + "|" + geo(x.c);
+    cell[k] = (cell[k] || 0) + 1;
+    max = Math.max(max, cell[k]);
+  });
+  // Sections listed under "coverage hidden sections" in the Config tab are left out
+  const hidden = (CFG.analytics.hideSections || []).map(s => s.toLowerCase());
+  const secs = HOME_SECS.filter(s => !hidden.includes(s.toLowerCase()) && (insSecs.has(s) || geos.some(g => cell[s + "|" + g])));
+
+  return `<div class="acard">
+    <h3>Section coverage by geography</h3>
+    <p class="muted asub">Insights per section and geography. Empty cells show where no evidence was found.</p>
+    <div class="tw"><table class="aheat">
+      <thead><tr><th>Section</th>${geos.map(g => `<th>${esc(g)}</th>`).join("")}</tr></thead>
+      <tbody>${secs.map(s => `<tr>
+        <th scope="row">${esc(SHORT[s] || s)}</th>
+        ${geos.map(g => {
+          const n = cell[s + "|" + g] || 0;
+          if (!n) return `<td class="gap" title="${esc(s)}, ${esc(g)}: no insights">None</td>`;
+          const a = Math.sqrt(n / max);   // square root keeps small counts visible next to large ones
+          return `<td style="background:color-mix(in srgb, var(--blue) ${Math.round(8 + 75 * a)}%, #fff);color:${a > .45 ? "#fff" : "var(--ink)"}"
+            title="${esc(s)}, ${esc(g)}: ${plural(n, "insight")}">${n}</td>`;
+        }).join("")}
+      </tr>`).join("")}</tbody>
+    </table></div>
+  </div>`;
+}
+</script>
+
+<style>
+/* Home page */
+.heye {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--blue);
+}
+
+.hsec {
+  font-size: 26px;
+  color: var(--navy);
+  letter-spacing: -.02em;
+}
+
+.hsub {
+  margin: 6px 0 0;
+  max-width: 48em;
+}
+
+/* 1. Hero: full width, white into light blue, with the map */
+.hhero {
+  margin: 0 calc(50% - 50vw);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--blue) 12%, transparent) 1px, transparent 1.5px) 0 0 / 24px 24px,
+    linear-gradient(180deg, #fff 0%, var(--tint) 100%);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.hin {
+  max-width: 1440px;
+  margin: auto;
+  padding: 36px 32px;
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr) minmax(300px, 400px);
+  gap: 28px;
+  align-items: center;
+}
+
+.hhero h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  margin-top: 8px;
+  color: var(--navy);
+}
+
+.hlead {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.65;
+  margin: 14px 0 0;
+}
+
+/* The Home note: one full-width line along the bottom of the hero */
+.hnote {
+  grid-column: 1 / -1;
+  margin: -8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.hnote p {
+  margin: 0;
+}
+
+.hnote p + p {
+  margin-top: 6px;
+}
+
+.hstats {
+  display: flex;
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.hstats div {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--blue);
+  border-radius: 10px;
+  padding: 10px 16px;
+}
+
+.hstats b {
+  display: block;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--navy);
+}
+
+.hstats span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hmap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.hmap path {
+  stroke-linejoin: round;
+  transition: fill .15s;
+}
+
+.mback {
+  fill: #e6ebf3;
+  stroke: #fff;
+  stroke-width: .8;
+}
+
+.mscope {
+  fill: #d3ddee;
+  stroke: #fff;
+  stroke-width: .8;
+}
+
+.mfoc {
+  fill: color-mix(in srgb, var(--blue) 55%, #fff);
+  stroke: #fff;
+  stroke-width: 1;
+  cursor: pointer;
+}
+
+.mfoc:hover,
+.mfoc.on,
+.mfoc:focus {
+  fill: var(--blue);
+  outline: none;
+}
+
+.mlab {
+  font-size: 13px;
+  fill: #8a96a8;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.mlab.on {
+  font-size: 19px;
+  font-weight: 700;
+  fill: var(--navy);
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+}
+
+.mlab tspan {
+  fill: var(--blue);
+}
+
+.hcard {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px 22px;
+  /* the whole card shows at once, never a scroll box */
+  box-shadow: 0 10px 30px rgba(16, 32, 72, .08);
+}
+
+.hcard .heye {
+  color: var(--blue);
+}
+
+.hcard h3 {
+  font-size: 22px;
+  color: var(--navy);
+  margin-top: 4px;
+}
+
+.hcard .heye + h3 {
+  margin-top: 4px;
+}
+
+.hcount {
+  font-size: 13.5px;
+  margin-bottom: 12px;
+}
+
+.hlist {
+  margin: 8px 0 14px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hlist li {
+  margin: 6px 0;
+}
+
+.hacts,
+.hq {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+/* 2. Brief */
+.hbrief {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 32px;
+  margin-top: 40px;
+}
+
+.hbnav {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  position: sticky;
+  top: 90px;
+  border-left: 2px solid var(--line);
+}
+
+.hbnav button {
+  background: none;
+  border: 0;
+  border-left: 3px solid transparent;
+  margin-left: -2px;
+  padding: 10px 16px;
+  text-align: left;
+  font-size: 15px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hbnav button[aria-selected=true] {
+  border-left-color: var(--blue);
+  background: var(--tint);
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.hbcard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 30px 36px;
+  min-height: 320px;
+}
+
+.hbcard h2 {
+  font-size: 28px;
+  color: var(--navy);
+  letter-spacing: -.02em;
+  margin: 6px 0 14px;
+}
+
+.hbbody {
+  font-size: 16px;
+  line-height: 1.75;
+  max-width: 46em;
+}
+
+.hbbody h4 {
+  font-size: 16px;
+  margin: 20px 0 4px;
+  color: var(--ink);
+}
+
+.hbbody li {
+  margin: 6px 0;
+}
+
+/* Italic text in a brief table (a source in brackets): grey */
+.hbbody td i {
+  color: var(--muted);
+}
+
+/* A brief table with two header rows (e.g. Scope analysis): fixed column widths, centred headers,
+   the first column's title bold by its own ** ** only */
+.hbbody table.vt.hrows,
+.hbbody table.vt.cols4.hrows {
+  table-layout: fixed;
+  min-width: 760px;
+}
+
+.hbbody table.vt.hrows thead th {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.hbbody table.vt.hrows.cols4 col:nth-child(1) { width: 22%; }
+.hbbody table.vt.hrows.cols4 col:nth-child(2) { width: 11%; }
+.hbbody table.vt.hrows.cols4 col:nth-child(3) { width: 38%; }
+.hbbody table.vt.hrows.cols4 col:nth-child(4) { width: 29%; }
+
+.hbbody table.vt.hrows th { width: auto; }
+
+.hbbody table.vt.hrows td.c0 {
+  font-weight: 400;
+}
+
+.hbbody table.vt.hrows td:has(> .cov) {
+  vertical-align: middle;
+}
+
+/* A video in a brief section (e.g. Instructions): 16:9, the card's width up to a comfortable size */
+.hvid {
+  position: relative;
+  width: 100%;
+  max-width: 960px;
+  aspect-ratio: 16 / 9;
+  margin: 12px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--tint);
+}
+
+.hvid iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.hvidph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* A coverage status in a brief table */
+.hbbody .cov { font-weight: 700; }
+.hbbody .cov-full { color: #137333; }
+.hbbody .cov-part { color: #b58100; }
+.hbbody .cov-none { color: #c5221f; }
+
+/* A table in a brief section (e.g. Scope analysis) */
+.hbbody table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+
+.hbbody th,
+.hbbody td,
+.hbbody table.vt th,
+.hbbody table.vt td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+}
+
+.hbbody thead th,
+.hbbody table.vt thead th {
+  background: var(--tint);
+  color: var(--navy);
+  font-size: 13px;
+}
+
+.hbbody table:not(.vt) td:first-child,
+.hbbody table.vt td.c0 {
+  font-weight: 600;
+  width: 26%;
+}
+
+.hbbody table.vt td.c0[rowspan] {
+  vertical-align: middle;
+}
+
+/* A four-column brief table (section, subsection, status, reason): fixed column widths,
+   so empty columns keep their room */
+.hbbody table.vt.cols4 {
+  table-layout: fixed;
+  min-width: 640px;
+}
+
+.hbbody table.vt.cols4 th:nth-child(1) { width: 18%; }
+.hbbody table.vt.cols4 th:nth-child(2) { width: 31%; }
+.hbbody table.vt.cols4 th:nth-child(3) { width: 12%; }
+.hbbody table.vt.cols4 th:nth-child(4) { width: 39%; }
+
+.hbbody td ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.hbbody td li {
+  margin: 2px 0;
+}
+
+.hbbody table.scope th:last-child,
+.hbbody table.scope td:last-child {
+  width: 16%;
+}
+
+.hbbody:has(table) {
+  max-width: none;
+}
+
+/* phone: a wide brief table scrolls inside its own box */
+@media (max-width: 600px) {
+  .hbbody table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  /* a table with two header rows keeps its columns; its own box scrolls sideways */
+  .hbbody table.vt.hrows {
+    display: table;
+    max-width: none;
+  }
+}
+
+.hbbody blockquote {
+  margin: 14px 0;
+  padding: 10px 18px;
+  border-left: 3px solid var(--blue);
+  background: var(--tint);
+  border-radius: 0 8px 8px 0;
+}
+
+.hscope {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px 18px;
+  margin: 22px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.hscope dt {
+  font-size: 13.5px;
+  color: var(--muted);
+  font-weight: 600;
+  padding-top: 3px;
+}
+
+.hscope dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill {
+  font-size: 13.5px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--navy);
+}
+
+.pill small {
+  color: var(--muted);
+}
+
+/* 3. Key highlights */
+.findings {
+  margin-top: 48px;
+}
+
+.frow {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 32px;
+  padding: 26px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.frow h3 {
+  font-size: 18px;
+  color: var(--navy);
+}
+
+.frow .q {
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+.frow .acts {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.flist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 14px;
+}
+
+.flist li {
+  padding-left: 16px;
+  border-left: 3px solid var(--tint);
+}
+
+.thin {
+  background: var(--gapbg);
+  color: var(--gapfg);
+  font-size: 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  margin-top: 10px;
+}
+
+/* 4. Project analytics */
+.hana {
+  margin-top: 52px;
+}
+
+.akpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+
+.akpi {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+
+.akpi b {
+  display: block;
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.2;
+}
+
+.akpi span {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.agrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.acard {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px 22px;
+}
+
+.acard h3 {
+  font-size: 17px;
+}
+
+.asub {
+  font-size: 13.5px;
+  margin: 2px 0 16px;
+}
+
+.abar {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-bottom: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.abar .al {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.abar .al b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.abar .at {
+  display: block;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--tint);
+  margin-top: 4px;
+}
+
+.abar .at i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--blue);
+}
+
+.abar.still {
+  cursor: default;
+}
+
+.abar:not(.still):hover .al span {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+.aline {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.aline .aaxis {
+  stroke: var(--line);
+}
+
+.aline .aln {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.aline circle {
+  fill: #fff;
+  stroke: var(--blue);
+  stroke-width: 2.5;
+}
+
+.aline text {
+  text-anchor: middle;
+  font-size: 13px;
+}
+
+.aline .av {
+  font-weight: 700;
+  fill: var(--navy);
+}
+
+.aline .ay {
+  fill: var(--muted);
+}
+
+.aheat {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  font-size: 14px;
+}
+
+.aheat th {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 6px 8px;
+  text-align: center;
+  min-width: 84px;
+  max-width: 160px;
+  line-height: 1.3;
+}
+
+.aheat th[scope=row],
+.aheat thead th:first-child {
+  text-align: left;
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* A long section name (one the Report section table leaves unmatched) wraps instead of running over */
+.aheat th[scope=row] {
+  white-space: normal;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+.aheat td {
+  text-align: center;
+  border-radius: 6px;
+  padding: 8px;
+  min-width: 84px;
+  font-weight: 600;
+}
+
+.aheat td.gap {
+  background: var(--gapbg);
+  color: var(--gapfg);
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+@media (max-width: 1100px) {
+  .hin {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+  .hcard {
+    grid-column: 1 / -1;
+    max-height: none;
+  }
+  .akpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .hin {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 26px 16px;
+  }
+  .hbrief,
+  .frow,
+  .agrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hbnav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    border-left: 0;
+    border-bottom: 2px solid var(--line);
+  }
+  .hbnav button {
+    border-left: 0;
+    border-bottom: 3px solid transparent;
+    margin: 0 0 -2px;
+    white-space: nowrap;
+  }
+  .hbnav button[aria-selected=true] {
+    border-bottom-color: var(--blue);
+  }
+  .hbcard {
+    padding: 22px 20px;
+  }
+  .hscope {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .hhero h1 {
+    font-size: 28px;
+  }
+  .akpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>
+
+

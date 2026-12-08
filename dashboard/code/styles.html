@@ -1,0 +1,2610 @@
+
+<style>
+/* Dashboard styles. Colours are set once in :root. */
+
+:root {
+  color-scheme: light;
+  --blue: #0b41cd;
+  --navy: #0a2a6b;
+  --ink: #141c2b;
+  --muted: #5d6878;
+  --line: #e4e8ef;
+  --bg: #f7f9fc;
+  --panel: #fff;
+  --tint: #eef3ff;
+  --gapbg: #fbf6ea;
+  --gapfg: #7a5300;
+  --bar2: #aeb9c7;
+  --focus: #0b41cd;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top,0px);
+  padding-bottom: env(safe-area-inset-bottom,0px);
+}
+
+*,
+*:before,
+*:after {
+  box-sizing: inherit;
+}
+
+/* --hdr and --stick are measured by the page (header height; header plus the sticky bar), so jumps land below both */
+html {
+  scroll-padding-top: var(--stick, calc(120px + env(safe-area-inset-top,0px)));
+  /* The scrollbar's room is always kept, so the top bar does not shift when a page is short or still loading */
+  overflow-y: scroll;
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;   /* full-width bands (Home hero, Share of voice map) never cause sideways scrolling */
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 "Manrope",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--blue);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.top {
+  position: sticky;
+  top: env(safe-area-inset-top,0px);
+  z-index: 20;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Page width: fills laptops and tablets, and stops at a comfortable width on large desktops */
+.topin {
+  /* No width cap on any page, so the top bar sits in the same place on every page and at every zoom */
+  max-width: none;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 0 clamp(16px, 2.5vw, 40px);
+  height: 60px;
+}
+
+.brand {
+  font-weight: 600;
+  color: var(--navy);
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.brand span {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  height: 100%;
+  margin-right: auto;   /* search and logo sit at the right */
+}
+
+/* The Instructions button and the logo stay together at the end of the top bar (before the search on phones) */
+.hinst,
+.logo {
+  order: 1;
+}
+
+.hinst {
+  flex: none;
+  white-space: nowrap;
+}
+
+.logo {
+  height: 34px;
+  width: auto;
+  max-width: 150px;
+  object-fit: contain;
+  flex: none;
+}
+
+.tabs button {
+  background: none;
+  border: 0;
+  padding: 0 14px;
+  height: 100%;
+  cursor: pointer;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tabs button[aria-current=page] {
+  color: var(--blue);
+  border-bottom-color: var(--blue);
+}
+
+.search {
+  position: relative;
+  flex: 0 1 320px;
+  /* Narrows instead of pushing the logo off the edge */
+  min-width: 0;
+}
+
+/* On pages without search its place is kept empty, so the top bar lines up on every page */
+@media (min-width:601px) {
+  .search[hidden] {
+    display: block;
+    visibility: hidden;
+  }
+}
+
+.search input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--bg);
+}
+
+.sres {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: min(520px,90vw);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(10,30,70,.14);
+  max-height: 70vh;
+  overflow: auto;
+  display: none;
+}
+
+.sres.on {
+  display: block;
+}
+
+.sres h4 {
+  margin: 0;
+  padding: 10px 14px 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.sres button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.sres button:hover,
+.sres button:focus {
+  background: var(--tint);
+}
+
+main {
+  max-width: 1680px;
+  margin: auto;
+  padding: 28px clamp(16px, 2.5vw, 40px) 80px;
+}
+
+/* Home starts with its full-width hero right under the top bar */
+main[data-page=home] {
+  padding-top: 0;
+}
+
+/* Markdown from the sheet: paragraphs, lists and tables inside insight text */
+.mdx p {
+  margin: 0 0 8px;
+}
+
+.mdx p:last-child {
+  margin-bottom: 0;
+}
+
+.mdl {
+  margin: 4px 0 8px;
+  padding-left: 22px;
+}
+
+.mdl li {
+  margin: 3px 0;
+}
+
+.mdh {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.mdx .tw,
+.vb .tw {
+  margin: 8px 0;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+  margin: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.btn {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.btn.pri {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+
+.lnk {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chip.scope {
+  background: var(--tint);
+  border-color: transparent;
+  color: var(--navy);
+}
+
+.chip.glob {
+  background: transparent;
+}
+
+.srcbtn {
+  font-size: 12.5px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--blue);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+/* insights page */
+.fbar {
+  position: sticky;
+  top: var(--hdr, calc(60px + env(safe-area-inset-top,0px)));
+  z-index: 15;
+  background: var(--bg);
+  padding: 12px 0 10px;
+  border-bottom: 1px solid var(--line);
+  margin: -28px 0 22px;
+}
+
+.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.seg button {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 999px;
+  padding: 6px 13px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.seg button[aria-pressed=true] {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #fff;
+}
+
+.seg .more {
+  margin-left: auto;
+}
+
+.mf {
+  display: none;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.mf.on {
+  display: flex;
+}
+
+.mf label {
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mf select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--panel);
+  min-width: 160px;
+}
+
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.chips button {
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  background: var(--tint);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.crumb {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 6px;
+  min-height: 20px;
+}
+
+.cols {
+  display: grid;
+  grid-template-columns: 250px minmax(0,1fr);
+  gap: 36px;
+}
+
+.rail {
+  position: sticky;
+  top: 200px;
+  padding-top: 4px;
+  align-self: start;
+  max-height: calc(100vh - 230px);
+  overflow: auto;
+  font-size: 14px;
+}
+
+.rail h5 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.rail a {
+  display: block;
+  padding: 5px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.rail a.on {
+  border-left-color: var(--blue);
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.chap {
+  margin-bottom: 44px;
+}
+
+.chap>h2 {
+  font-size: 24px;
+  color: var(--navy);
+  font-weight: 600;
+}
+
+.chap .sec {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.grp {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px 28px;
+  margin-bottom: 0;
+  box-shadow: 0 1px 2px rgba(16,32,72,.04);
+}
+
+.grp.hit {
+  box-shadow: 0 0 0 3px var(--tint);
+}
+
+.gh {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+}
+
+.gh h3 {
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.ins {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+}
+
+.ins li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ins li:first-child {
+  border-top: 0;
+  padding-top: 6px;
+}
+
+.ins li.hit {
+  background: var(--tint);
+  margin: 0 -12px;
+  padding: 14px 12px;
+  border-radius: 8px;
+}
+
+.vb {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--bar2);
+  background: var(--bg);
+  border-radius: 0 8px 8px 0;
+  font-size: 14.5px;
+  color: var(--muted);
+  max-width: 62em;
+}
+
+.vb q {
+  quotes: "\201C" "\201D";
+}
+
+.vb .lab {
+  font-size: 12.5px;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.tw {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+table.vt {
+  border-collapse: collapse;
+  font-size: 13.5px;
+  margin-top: 4px;
+}
+
+table.vt th,
+table.vt td {
+  border: 1px solid var(--line);
+  padding: 5px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+
+table.vt th {
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.empty {
+  background: var(--panel);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 32px;
+  text-align: center;
+}
+
+.srch {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-bottom: 18px;
+}
+
+.method {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 14px;
+  margin: 10px 0;
+  color: var(--muted);
+  max-width: 62em;
+}
+
+.method b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* country */
+.ctabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.fbar .ctabs {
+  margin-bottom: 8px;
+}
+
+.rep h2 {
+  font-size: 22px;
+  color: var(--navy);
+  margin: 0 0 10px;
+}
+
+.rep section {
+  margin-bottom: 38px;
+}
+
+.rep h3 {
+  font-size: 16px;
+  margin: 18px 0 8px;
+}
+
+.rep ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.rep li {
+  margin: 6px 0;
+  max-width: 62em;
+}
+
+.gap {
+  background: var(--gapbg);
+  color: var(--gapfg);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 14.5px;
+}
+
+/* drawer */
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(10,20,40,.28);
+  z-index: 40;
+  display: none;
+}
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: min(760px,100vw);
+  background: var(--panel);
+  z-index: 41;
+  transform: translateX(100%);
+  transition: transform .22s ease,visibility .22s;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  padding-top: env(safe-area-inset-top,0px);
+  padding-bottom: env(safe-area-inset-bottom,0px);
+}
+
+.drawer.on {
+  transform: none;
+  visibility: visible;
+  box-shadow: -10px 0 30px rgba(10,30,70,.15);
+}
+
+.scrim.on {
+  display: block;
+}
+
+.dh {
+  padding: 18px 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.dh h2 {
+  font-size: 18px;
+  line-height: 1.35;
+  padding-right: 40px;
+}
+
+.dh .x {
+  position: absolute;
+  right: 16px;
+  top: calc(14px + env(safe-area-inset-top,0px));
+  font-size: 22px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--muted);
+  width: 36px;
+  height: 36px;
+}
+
+.dtabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.dtabs button {
+  background: none;
+  border: 0;
+  padding: 10px 12px;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.dtabs button[aria-selected=true] {
+  color: var(--blue);
+  border-bottom-color: var(--blue);
+}
+
+.db {
+  padding: 18px 22px;
+  overflow: auto;
+  flex: 1;
+}
+
+.db dl {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 8px 14px;
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.db dt {
+  color: var(--muted);
+}
+
+.db dd {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .drawer {
+    transition: none;
+  }
+}
+
+@media (max-width:900px) {
+  .cols {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .rail {
+    display: none;
+  }
+  .brand span {
+    display: none;
+  }
+  .topin {
+    gap: 12px;
+    padding: 0 14px;
+  }
+  .search {
+    width: auto;
+    flex: 1;
+  }
+  .tabs button {
+    padding: 0 8px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width:600px) {
+  .topin {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 14px;
+  }
+  .tabs {
+    order: 3;
+    width: 100%;
+    height: 40px;
+    overflow-x: auto;
+  }
+  .brand {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+  }
+  .hinst {
+    padding: 4px 10px;
+  }
+  .search {
+    order: 2;
+    flex: 1 1 100%;
+  }
+  .fbar {
+    top: var(--hdr, calc(120px + env(safe-area-inset-top,0px)));
+  }
+  main {
+    padding: 20px 14px 60px;
+  }
+
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+.chap>h2,
+.gh h3,
+.secx h2 {
+  letter-spacing: -.02em;
+}
+
+.jump {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.jump a {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.jump a.on {
+  background: var(--navy);
+  color: #fff;
+}
+
+.jump a:hover {
+  color: var(--blue);
+}
+
+.jump a.on:hover {
+  color: #fff;
+}
+
+.fbrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fbrow .btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.prog {
+  height: 3px;
+  background: var(--line);
+  border-radius: 3px;
+  margin-top: 10px;
+  overflow: hidden;
+}
+
+.prog i {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  width: 0;
+}
+
+.secx {
+  padding: 44px 0 8px;
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+}
+
+.secx:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 8px;
+}
+
+.secx .num {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.secx h2 {
+  font-size: 32px;
+  color: var(--navy);
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+.secx p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 17px;
+  max-width: 40em;
+}
+
+.chap {
+  margin: 34px 0 10px;
+}
+
+.chap>h2 {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gsum {
+  font-size: 13.5px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.thread {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  position: relative;
+}
+
+.thread:before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--tint);
+}
+
+.thread li {
+  position: relative;
+  padding: 0 0 22px 30px;
+  border: 0;
+}
+
+.thread li:last-child {
+  padding-bottom: 4px;
+}
+
+.thread li:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--blue);
+}
+
+.thread li.hit {
+  background: var(--tint);
+  border-radius: 10px;
+  padding: 10px 12px 14px 30px;
+  margin: 0 -12px;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 0 22px;
+  padding: 10px 0 10px 16px;
+  border-left: 2px dashed var(--line);
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.link button {
+  font-weight: 600;
+}
+
+.upnext {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.upnext .l {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.upnext .t {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.upnext .rel {
+  font-size: 13.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.mf {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.srch {
+  border-radius: 14px;
+}
+
+.keyebrow {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--blue);
+}
+
+.vimg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.figbtn {
+  display: block;
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  width: fit-content;
+  max-width: 100%;
+  text-align: left;
+}
+
+.figbtn .zhint {
+  position: absolute;
+  right: 8px;
+  bottom: 16px;
+  background: rgba(10,42,107,.85);
+  color: #fff;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.zv {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(10,20,40,.94);
+  display: flex;
+  flex-direction: column;
+}
+
+.zbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  color: #fff;
+}
+
+.zbar .zt {
+  flex: 1;
+  font-size: 14px;
+  opacity: .85;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.zbar button {
+  background: #fff;
+  color: var(--navy);
+  border: 0;
+  border-radius: 6px;
+  min-width: 36px;
+  height: 34px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#zlvl {
+  min-width: 48px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.zstage {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  touch-action: none;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zstage:active {
+  cursor: grabbing;
+}
+
+#zimg {
+  max-width: 96%;
+  max-height: 96%;
+  transform-origin: 0 0;
+  background: #fff;
+  user-select: none;
+}
+
+.zhelp {
+  color: #fff;
+  opacity: .7;
+  font-size: 12px;
+  text-align: center;
+  padding: 6px;
+}
+
+/* Insights Document: Google's viewer, full height, with a clear click blocker
+   only over the tab picker button at the top left (scrolling elsewhere is untouched) */
+.notesclip {
+  --block-top: 90px;
+  --block-width: 240px;
+  position: relative;
+  height: 62vh;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  margin-bottom: 14px;
+}
+
+.notesclip iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.notesclip .noclick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--block-width);
+  height: var(--block-top);
+  z-index: 1;
+  background: transparent;
+}
+
+/* Only the button's own box, so the rest of the document still scrolls */
+.notesclip .noclick.next {
+  top: auto;
+  left: 50%;
+  bottom: 18px;
+  width: 160px;
+  height: 56px;
+  transform: translateX(-50%);
+}
+
+.dprev {
+  width: 100%;
+  height: 62vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  margin-bottom: 14px;
+}
+
+/* Verbatim text keeps the line breaks it was written with */
+.vtext {
+  white-space: pre-line;
+}
+
+p.vtext {
+  margin: 6px 0;
+}
+
+.lnk.ctx {
+  font-size: 12.5px;
+  margin-left: 4px;
+}
+
+/* A figure not here yet never shows as a broken image or as "loading". With a preview (Publish
+   saves a tiny one per figure, see figureInfo_ in Publish.gs) it is the figure itself at its real
+   size, blurred, which sharpens into place when the full figure arrives. Without one it is a plain
+   light box of the figure's size (16:9 when the size is not known). */
+.vimg:not([src]) {
+  color: transparent;
+  font-size: 0;
+  background: var(--bg);
+}
+
+.vimg:not([src]):not([width]) {
+  width: min(100vw - 64px, 560px);
+  aspect-ratio: 16 / 9;
+}
+
+.vimg[width] {
+  height: auto;
+}
+
+.figbtn .figpv {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  bottom: 8px;
+  border-radius: 8px;
+  background: var(--figpv) center / 100% 100% no-repeat;
+  filter: blur(8px);
+  clip-path: inset(0 round 8px);
+  transition: opacity .35s ease-out;
+  pointer-events: none;
+}
+
+.figbtn.haspv .vimg {
+  position: relative;
+}
+
+.figbtn.haspv .vimg:not([src]) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.figbtn.haspv:has(.vimg[src]) .figpv {
+  opacity: 0;
+}
+
+.vimg[src] {
+  animation: figin .3s ease-out;
+}
+
+@keyframes figin {
+  from { opacity: 0; }
+}
+
+.figbtn:not(.haspv):has(.vimg:not([src])) .zhint {
+  display: none;
+}
+
+.figbtn .zhint {
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vimg[src] {
+    animation: none;
+  }
+}
+
+.vimg.vfail {
+  width: auto;
+  aspect-ratio: auto;
+  font-size: 13px;
+  color: var(--muted);
+  animation: none;
+  min-height: 60px;
+  padding: 18px;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+@media (max-width: 640px) {
+  .chip.scope {
+    white-space: normal;
+  }
+  table.vt {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+/* ---------- Compare page: country reports side by side ---------- */
+/* filter bar: Compare, Section (drop-down with previous and next) and the columns shown */
+@media (max-width: 700px) {
+  /* on phones the filters take too much height to stay pinned */
+  .fbar.cmpbar {
+    position: static;
+  }
+}
+
+.cmpf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 28px;
+}
+
+.cmpg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmpl {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cmpsel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmpsel select {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--navy);
+  padding: 7px 34px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  max-width: min(560px, 70vw);
+  cursor: pointer;
+}
+
+.cmpstep {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 18px;
+  line-height: 1;
+  color: var(--navy);
+  cursor: pointer;
+}
+
+.cmpstep:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+.cmpstep:not(:disabled):hover,
+.cmpsel select:hover {
+  border-color: var(--blue);
+}
+
+.cmpwho {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cmpchk {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 13.5px;
+  padding: 6px 12px 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cmpchk i {
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--bar2);
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 11px;
+}
+
+.cmpchk.on {
+  background: var(--tint);
+  border-color: var(--blue);
+  color: var(--navy);
+  font-weight: 600;
+}
+
+.cmpchk.on i {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+
+.cmpchk.on i:after {
+  content: "✓";
+}
+
+.cmpgrid {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0,1fr));
+  gap: 18px;
+  margin-top: 18px;
+  align-items: start;
+}
+
+.cmpcol {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0 14px 10px;
+  min-width: 0;
+}
+
+.cmphead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 -14px 6px;
+  padding: 14px 14px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  border-radius: 14px 14px 0 0;
+}
+
+.cmphead h2 {
+  font-size: 19px;
+  color: var(--navy);
+  margin: 0;
+}
+
+.cmpch {
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--ink);
+  margin: 16px 0 4px;
+  line-height: 1.35;
+}
+
+.cmpcol .ri {
+  padding-left: 24px;
+  padding-right: 8px;
+}
+
+.cmpcol .ri:before {
+  left: 8px;
+}
+
+.cmpcol .rdoc .ri .rit,
+.rdoc .cmpcol .ri .rit {
+  font-size: 14.5px;
+}
+
+.cmpcol .rch2 {
+  flex-wrap: wrap;
+}
+
+.cmpcol .rcb {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* more than three columns (for example five companies): columns keep a readable width and the grid scrolls sideways */
+.cmpgrid.wide {
+  grid-template-columns: repeat(var(--n), minmax(320px,1fr));
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+@media (max-width: 900px) {
+  .cmpgrid {
+    grid-template-columns: minmax(0,1fr);
+  }
+}
+
+/* ---------- Country report (from a report tab) ---------- */
+.rbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.rbar .crumb {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.rbar .btn {
+  flex: none;
+  padding: 5px 12px;
+  font-size: 13.5px;
+}
+
+/* phone: the path takes its own line above the buttons */
+@media (max-width: 600px) {
+  .rbar {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  .rbar .crumb {
+    flex: 1 1 100%;
+  }
+}
+
+.rbar .btn[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+/* outline in the side rail */
+.rout h5 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.rout a {
+  display: flex;
+  gap: 8px;
+  border-left: 0;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+
+.rout a .rn {
+  flex: none;
+  min-width: 2.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.rout a.ro1 {
+  margin-top: 12px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.rout .rog:first-of-type a.ro1 {
+  margin-top: 0;
+}
+
+/* Sections are dropdowns: subsections show only under the open section */
+.rout .rsub {
+  display: none;
+}
+
+.rout .rog.open .rsub {
+  display: block;
+}
+
+.rout .rchev {
+  flex: none;
+  margin-left: auto;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .15s;
+  opacity: .6;
+}
+
+.rout .rog.open .rchev {
+  transform: rotate(45deg);
+}
+
+.rout a.ro2 {
+  padding: 4px 10px 4px 18px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.rout a.on {
+  background: var(--tint);
+  color: var(--blue);
+}
+
+.rout a.on .rn {
+  color: var(--blue);
+}
+
+.rout a:hover {
+  color: var(--blue);
+}
+
+.racts {
+  margin-top: 22px;
+  display: grid;
+  gap: 8px;
+}
+
+/* report body */
+.rdoc {
+  overflow-wrap: anywhere;
+}
+
+.rtitle {
+  font-size: 30px;
+  color: var(--navy);
+  margin: 0 0 6px;
+}
+
+.rsum {
+  margin: 10px 0 18px;
+  padding: 16px 20px 16px 38px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.rsum li {
+  margin: 6px 0;
+}
+
+.rhint {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.rdoc .secx h2 {
+  display: flex;
+  gap: 14px;
+  font-size: 27px;
+  line-height: 1.25;
+}
+
+.rn {
+  color: var(--blue);
+}
+
+.rdoc .secx h2 .rn {
+  flex: none;
+}
+
+.rch {
+  display: flex;
+  gap: 12px;
+  font-size: 20px;
+  line-height: 1.3;
+  color: var(--ink);
+  font-weight: 650;
+  margin: 0;
+}
+
+.rch .rn {
+  flex: none;
+  font-size: 16px;
+  padding-top: 3px;
+}
+
+/* Section and subsection numbers take their heading's colour */
+.secx h2 .rn,
+.rch .rn {
+  color: inherit;
+}
+
+.rgrp {
+  font-size: 16px;
+  color: var(--navy);
+  margin: 22px 0 8px;
+}
+
+.rlist {
+  list-style: none;
+  margin: 0 0 22px;
+  padding: 0;
+}
+
+/* one insight: a bullet, no box */
+.ri {
+  position: relative;
+  padding: 10px 14px 10px 30px;
+  margin: 2px 0;
+  border-radius: 10px;
+  cursor: pointer;
+  outline: none;
+}
+
+/* The bullet sits in the first line of the insight, centred on it whatever the font size */
+.ri:before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: calc(10px + .8em);
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--navy);
+  font-size: 15.5px;
+  line-height: 1.65;
+}
+
+.ri.rfig:before,
+.ri.rintro:before {
+  display: none;
+}
+
+/* An intro paragraph: no bullet, lined up with the section text */
+.ri.rintro {
+  padding-left: 14px;
+}
+
+.ri:hover,
+.ri:focus-visible,
+.ri.open {
+  background: #f3f6fd;
+}
+
+.ri:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.ri.hit {
+  box-shadow: 0 0 0 3px var(--tint);
+}
+
+.ri:not(:has(.rev)) {
+  cursor: default;
+}
+
+.rfigs {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+/* Report insights: a clear gap between one insight and the next */
+.rdoc .rlist > .ri + .ri {
+  margin-top: 18px;
+}
+
+.rfigs .figbtn {
+  width: fit-content;
+  max-width: min(100%, 760px);
+}
+
+.ri.rfig .rmain {
+  position: relative;
+}
+
+.ri.rfig .rmain > .rit:first-child:before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 11px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--navy);
+}
+
+.rdoc .ri p,
+.rdoc .ri .rit,
+.rdoc .ri .rtx {
+  max-width: none;
+  margin: 6px 0 0;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+/* The first line starts at the top, level with the bullet */
+.rmain > :first-child,
+.rdoc .ri .rmain > :first-child {
+  margin-top: 0;
+}
+
+.rdoc .ri .rit {
+  font-size: 15.5px;
+  line-height: 1.65;
+}
+
+.rlead {
+  color: var(--navy);
+  font-weight: 650;
+}
+
+/* Cohort line: who the evidence is about, quieter than the insight but easy to read,
+   set apart from the bullets around it */
+.rdoc .ri p.rco {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #3a4659;
+  margin: 10px 0;
+  padding: 7px 12px;
+  background: #f4f6fb;
+  border-left: 3px solid #c9d5f2;
+  border-radius: 0 6px 6px 0;
+}
+
+/* A cohort heading with the cohorts under it, in one box */
+.rdoc .ri div.rco {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #3a4659;
+  margin: 10px 0;
+  padding: 7px 12px;
+  background: #f4f6fb;
+  border-left: 3px solid #c9d5f2;
+  border-radius: 0 6px 6px 0;
+}
+
+.rdoc .ri div.rco ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.rdoc .ri div.rco li {
+  margin: 3px 0;
+}
+
+.rdoc .ri div.rco li b {
+  font-weight: 650;
+  color: #3a4659;
+}
+
+.rco > span {
+  color: var(--navy);
+  font-weight: 700;
+}
+
+/* A heading over verbatims inside a source card */
+.rcbody p.rvh {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.rcbody p.rvh:first-child {
+  margin-top: 0;
+}
+
+.rdoc .ri .rtx {
+  font-size: 14.5px;
+}
+
+.rmain .rtx.rtab {
+  margin-top: 8px;
+}
+
+.rpts {
+  margin: 6px 0 0;
+  padding-left: 22px;
+  list-style: circle;
+}
+
+.rpts li {
+  margin: 5px 0;
+  line-height: 1.6;
+}
+
+/* deeper levels: square, then disc */
+.rpts .rpts {
+  list-style: square;
+  margin-top: 4px;
+}
+
+.rpts .rpts .rpts {
+  list-style: disc;
+}
+
+/* A line at a level that is not a bullet (cohort, text, table, figure): lined up with the bullets' text */
+.rpts li.rnb {
+  list-style: none;
+}
+
+/* Note or footnote line */
+.rdoc .ri p.rnoteln {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.rnoteln span {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+/* A table or figure with its title on top and its details (axes, legend) under it */
+.rfx {
+  margin: 14px 0;
+  padding: 14px 16px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  max-width: 100%;
+  cursor: auto;
+}
+
+.rfx figcaption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+  font-size: 14.5px;
+  line-height: 1.45;
+  font-weight: 650;
+  color: var(--navy);
+}
+
+.rfk {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--blue);
+  background: var(--tint);
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+
+.rfxt {
+  overflow-x: auto;
+}
+
+/* Table cells keep their words whole; a wide table scrolls sideways on a phone */
+.rfxt td,
+.rfxt th {
+  word-break: normal;
+  overflow-wrap: normal;
+  min-width: 4.5em;
+}
+
+.rfx .rfigs {
+  margin: 0;
+}
+
+/* Report tables fill the width they have, so they grow with the window and when zoomed out */
+.rfxt table.vt {
+  width: 100%;
+}
+
+/* An in-scope product's name in a report table (Config "Highlight products in report tables") */
+table.vt mark.hl {
+  background: #dce7ff;
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* Country reports and Compare: no page width cap, so a wide screen or zooming out gives the
+   tables more room; text lines keep a readable length */
+main:has(.rdoc) {
+  max-width: none;
+}
+
+.rdoc .ri p,
+.rdoc .ri .rit,
+.rdoc .ri .rtx {
+  max-width: 1300px;
+}
+
+/* A long link in a table cell breaks anywhere instead of widening the table */
+.rfxt td a {
+  word-break: break-all;
+}
+
+/* "Show translation" on a verbatim table: at the right end of its title line */
+.rfx .rfxtr {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--blue);
+}
+
+.rfxd {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  display: grid;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.rfxd > div {
+  display: grid;
+  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.rfxd > div:not(:has(dt)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rfxd dt {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.rfxd dd {
+  margin: 0;
+  color: #3a4659;
+}
+
+/* Abbreviations used in the insight */
+.rdoc .ri p.rabbr {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.rabbr span {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.rabbr b {
+  font-weight: 650;
+  color: #3a4659;
+}
+
+.rpills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+/* Source marker: a small numbered bubble */
+.rpill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid #b7c7ef;
+  background: var(--panel);
+  color: var(--blue);
+  font: 700 10.5px/1 inherit;
+  text-decoration: none;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.rpill.wide {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  line-height: 15px;
+}
+
+button.rpill:hover,
+a.rpill:hover {
+  background: var(--blue);
+  color: #fff;
+}
+
+span.rpill {
+  cursor: default;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.rhint .rpill {
+  cursor: default;
+}
+
+/* evidence, shown when the insight is open */
+.rev {
+  display: none;
+  margin-top: 12px;
+  cursor: auto;
+}
+
+.ri.open .rev {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+}
+
+.rdoc .ri .rnote {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.rnote span {
+  font-weight: 600;
+}
+
+.rcardx {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--blue);
+  border-radius: 8px;
+}
+
+.rch2 {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.rnum {
+  flex: none;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--navy);
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rct {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+
+.rct span {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.rcb {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.btn.sm {
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.rcbody {
+  border-top: 1px dashed var(--line);
+  padding: 12px 16px 14px;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+}
+
+.rq {
+  position: relative;
+}
+
+.rq .rorig {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.rq .lab,
+.rnote .lab {
+  display: block;
+  font-style: normal;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.rq .lnk {
+  font-size: 13px;
+  flex: none;
+}
+
+/* "Show original": bold so it is easy to find and click */
+.rq .rorig,
+.rorigsum {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--blue);
+}
+
+.rorigsum {
+  display: inline-block;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+/* Insights page: each insight opens like a report insight, on the timeline */
+.thread li.ri,
+.ins li.ri {
+  margin: 0 -12px;
+  padding: 8px 12px 18px 42px;
+  border: 0;
+}
+
+.thread li.ri:before,
+.thread li.ri.rfig:before {
+  display: block;
+  left: 12px;
+  top: 14px;
+}
+
+.thread li.ri.rfig .rmain > .rit:first-child:before {
+  display: none;
+}
+
+.ins li.ri:before {
+  left: 24px;
+}
+
+.thread li.ri.hit,
+.ins li.ri.hit {
+  margin: 0 -12px;
+  padding: 8px 12px 18px 42px;
+  background: var(--tint);
+}
+
+.thread .ri .rit,
+.ins .ri .rit {
+  font-size: 15.5px;
+  line-height: 1.6;
+  max-width: 62em;
+}
+
+.thread .ri .rpills,
+.ins .ri .rpills {
+  align-items: center;
+  gap: 6px;
+}
+
+.rqt,
+.rqo {
+  font-style: italic;
+  font-size: 14.5px;
+  color: var(--ink);
+}
+
+.rqo {
+  margin-top: 4px;
+}
+
+/* several verbatims from one source: one label over a bulleted list */
+ul.rvl {
+  margin: 2px 0 0;
+  padding-left: 20px;
+}
+
+ul.rvl li {
+  margin: 3px 0;
+}
+
+/* tables inside a quote stay upright and readable */
+.rqt table,
+.rqo table {
+  font-style: normal;
+}
+
+.rcbody p.rnote {
+  font-style: normal;
+}
+
+@media (max-width: 640px) {
+  .ri {
+    padding: 10px 8px 10px 24px;
+  }
+  .ri:before {
+    left: 8px;
+  }
+  .rch2 {
+    flex-wrap: wrap;
+  }
+  .rcb {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .rdoc .secx h2 {
+    font-size: 23px;
+  }
+}
+
+@media print {
+  .rev {
+    display: grid !important;
+  }
+}
+
+/* ---------- Report table: a run of table-like insights (for example a pipeline at a glance) ---------- */
+.rtblw {
+  overflow-x: auto;
+  margin: 8px 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.rtbl {
+  width: 100%;
+  min-width: 760px;
+  overflow-wrap: break-word;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.rtbl th,
+.rtbl td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rtbl thead th {
+  position: sticky;
+  top: 0;
+  background: var(--tint);
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rtbl tbody th {
+  color: var(--navy);
+  font-weight: 700;
+  min-width: 170px;
+}
+
+.rtbl td {
+  min-width: 90px;
+}
+
+.rtbl td:nth-child(5) {
+  min-width: 220px;
+}
+
+.rtbl .rtnote {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.rtbl .rtnote b {
+  font-weight: 600;
+}
+
+.rtbl .rtsrc {
+  min-width: 64px;
+  width: 64px;
+}
+
+.rtbl .rtsrc .rpill {
+  margin: 0 4px 4px 0;
+}
+
+.rtbl tbody tr:last-child th,
+.rtbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rtbl tr.hit {
+  background: var(--tint);
+}
+
+/* ---------- Pop-up (report abbreviations, Share of voice keywords) ---------- */
+body.popon {
+  overflow: hidden;
+}
+
+.popwrap {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(10,20,40,.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.pop {
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(10,20,40,.28);
+  width: min(760px, 100%);
+  max-height: min(84vh, 900px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.poph {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.poph h2 {
+  margin: 0;
+  font-size: 19px;
+  color: var(--navy);
+}
+
+.poph p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.poph .x {
+  border: 0;
+  background: none;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 2px 6px;
+  color: var(--muted);
+}
+
+.popb {
+  padding: 14px 18px 18px;
+  overflow: auto;
+}
+
+.popq {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.abbrl {
+  margin: 0;
+}
+
+.abbrl > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) 1fr;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.abbrl > div[hidden] {
+  display: none;
+}
+
+.abbrl dt {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.abbrl dd {
+  margin: 0;
+}
+
+@media print {
+  .popwrap {
+    display: none;
+  }
+}
+
+/* Country report page: one blue on white. Every blue text and line is the Config Accent colour
+   (Roche blue, #0B41CD); the darker navy is not used. Light backgrounds and lines are pale tints
+   of the same blue, and body text stays near black or grey, so headings, labels, links and
+   evidence still read apart by size, weight and their boxes. */
+main[data-page="cty"] {
+  --navy: var(--blue);
+  --tint: color-mix(in srgb, var(--blue) 7%, #fff);
+}
+
+main[data-page="cty"] .ri.open {
+  background: color-mix(in srgb, var(--blue) 4%, #fff);
+}
+
+main[data-page="cty"] .rdoc .ri p.rco,
+main[data-page="cty"] .rdoc .ri div.rco {
+  background: color-mix(in srgb, var(--blue) 5%, #fff);
+  border-left-color: color-mix(in srgb, var(--blue) 30%, #fff);
+}
+
+main[data-page="cty"] table.vt mark.hl {
+  background: color-mix(in srgb, var(--blue) 16%, #fff);
+}
+
+main[data-page="cty"] .rpill {
+  border-color: color-mix(in srgb, var(--blue) 35%, #fff);
+}
+
+main[data-page="cty"] .figbtn .zhint {
+  background: color-mix(in srgb, var(--blue) 92%, transparent);
+}
+
+/* Long report tables: a table taller than 70% of the window scrolls inside its own box,
+   and its header row stays in view while it scrolls. Printing and PDF show the whole table. */
+.rdoc .tw {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.rdoc .tw table.vt thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+@media print {
+  .rdoc .tw {
+    max-height: none;
+    overflow: visible;
+  }
+  .rdoc .tw table.vt thead th {
+    position: static;
+  }
+}
+
+/* Global Competitors outline: subsections open to companies, companies to insights (page-country.html) */
+.rout .rcg > .rkids {
+  display: none;
+}
+
+.rout .rcg.open > .rkids {
+  display: block;
+}
+
+.rout .rog .rcg .rchev {
+  transform: rotate(-45deg);
+}
+
+.rout .rog .rcg.open > a > .rchev {
+  transform: rotate(45deg);
+}
+
+.rout a.ro3 {
+  padding: 4px 10px 4px 48px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.rout a.ro4 {
+  padding: 3px 10px 3px 60px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.rout a.ro2 + .rkids > a.ro4 {
+  padding-left: 48px;
+}
+
+/* Source links written as [93](link) in report tables stay on one line (a bare address still wraps) */
+.rdoc .tw td a.mdlink {
+  white-space: nowrap;
+}
+
+/* Bullet lists inside table cells: a small indent, no extra space above or below */
+table.vt td ul,
+table.vt th ul {
+  margin: 0;
+  padding-left: 16px;
+}
+</style>
+
+

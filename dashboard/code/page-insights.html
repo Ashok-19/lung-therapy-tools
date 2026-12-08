@@ -1,0 +1,179 @@
+
+<script>
+/* ==========================================================================
+ * Insights page: sections > subsections > groups, with filters, a jump bar
+ * and a side rail. With a source-type filter on, insights are listed by source.
+ * ========================================================================== */
+
+const activeN = () => Object.values(S.f).filter(Boolean).length;
+
+function insightsPage() {
+  // Groups with at least one insight that passes the filters, in section and subsection order
+  const visible = GR
+    .map(g => ({ g, items: g.items.map(i => INS[i]).filter(pass) }))
+    .filter(o => o.items.length);
+
+  const order = [];
+  SECS.forEach(sec => (CHAPTERS[sec] || []).forEach(ch =>
+    visible.filter(o => o.g.sec === sec && o.g.ch === ch).forEach(o => order.push(o))
+  ));
+
+  let h = filterBar();
+
+  if (!order.length) return h + emptyState();
+  if (S.f.t) return h + bySource(order);
+  return h + byGroup(order);
+}
+
+/* ---------- filter bar ---------- */
+function filterBar() {
+  const select = (key, label, options) => `<label>${label}
+    <select data-f="${key}">
+      <option value="">All</option>
+      ${options.map(o => `<option ${S.f[key] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}
+    </select>
+  </label>`;
+
+  const chips = activeN()
+    ? `<div class="chips">
+        ${Object.entries(S.f).filter(([k, v]) => v).map(([k, v]) =>
+          `<button data-rm="${k}" aria-label="Remove filter ${esc(v)}">${esc(v)} ✕</button>`).join("")}
+        <button data-rm="all" style="background:none;border-color:transparent">Clear all</button>
+      </div>`
+    : "";
+
+  return `<div class="fbar">
+    <div class="fbrow">
+      <nav class="jump" aria-label="Sections">
+        ${SECS.map((s, i) => `<a href="#" data-jump="sec-${i}" data-secn="${i}">${esc(SHORT[s])}</a>`).join("")}
+      </nav>
+      <button class="btn" aria-expanded="${S.more}" id="moreBtn">Filter${activeN() ? ` (${activeN()})` : ""}</button>
+    </div>
+    <div class="mf" style="display:${S.more ? "flex" : "none"};margin-top:10px">
+      ${select("c", "Country or scope", [...FOCUS, OTHER_SCOPE])}
+      ${select("y", "Year published", YEARS)}
+      ${select("t", "Source type", TYPES)}
+    </div>
+    ${chips}
+    <div class="crumb" id="crumb"></div>
+    <div class="prog"><i id="prog"></i></div>
+  </div>`;
+}
+
+function emptyState() {
+  const showGlobal = S.f.c && S.f.c !== OTHER_SCOPE
+    ? `, or <button class="lnk" data-setc="${esc(OTHER_SCOPE)}">show ${esc(wording("globalName").toLowerCase())} evidence instead</button>`
+    : "";
+  return `<div class="empty">
+    <h3>No insights match these filters</h3>
+    <p class="muted">Nothing matches ${esc(Object.values(S.f).filter(Boolean).join(" and "))}. Remove a filter above${showGlobal}.</p>
+  </div>`;
+}
+
+/* ---------- source-type view: one block per source, newest first ---------- */
+function bySource(order) {
+  const bySrc = {};
+  order.forEach(o => o.items.forEach(x => (bySrc[x.s] = bySrc[x.s] || []).push(x)));
+
+  let body = `<p class="muted" style="margin-top:0">Showing ${esc(S.f.t)} sources, newest first. Each source shows its methodology, then its insights.</p>`;
+
+  Object.keys(bySrc)
+    .sort((a, b) => (SRC[b].year || "").localeCompare(SRC[a].year || ""))
+    .forEach(n => {
+      const s = SRC[n];
+      body += `<article class="srch">
+        <div class="gh"><h3>${esc(s.title)}</h3></div>
+        <div class="meta">
+          <span class="chip">${esc(s.type)}</span>
+          ${s.year ? `<span class="chip">${s.year}</span>` : ""}
+          <button class="srcbtn" data-src="${n}">Open source</button>
+        </div>
+        ${s.method ? `<div class="method"><b>Methodology.</b> ${esc(s.method)}</div>` : ""}
+        <ul class="ins">${bySrc[n].map(x => insightLi(x)).join("")}</ul>
+      </article>`;
+    });
+
+  return body;
+}
+
+/* ---------- main view: sections > subsections > groups ---------- */
+function byGroup(order) {
+  let rail = "";
+  let body = "";
+  let lastSec = null;
+  let lastCh = null;
+
+  order.forEach((o, k) => {
+    const g = o.g;
+    const si = SECS.indexOf(g.sec);
+
+    // New section
+    if (g.sec !== lastSec) {
+      if (lastSec) body += `</section>`;
+      body += `<section class="secx" id="sec-${si}" data-sec-i="${si}" data-crumb="${esc(SHORT[g.sec])}">
+        <div class="num">Section ${si + 1} of ${SECS.length}</div>
+        <h2>${esc(g.sec)}</h2>
+        ${QUESTION[g.sec] ? `<p>${esc(QUESTION[g.sec])}</p>` : ""}`;
+      rail += `<h5>${esc(SHORT[g.sec])}</h5>`;
+      lastSec = g.sec;
+      lastCh = null;
+    }
+
+    // New subsection
+    const chId = "ch-" + slug(g.sec + g.ch);
+    if (g.ch !== lastCh) {
+      body += `<div class="chap" id="${chId}" data-crumb="${esc(SHORT[g.sec] + " › " + g.ch)}"><h2>${esc(g.ch)}</h2></div>`;
+      rail += `<a href="#" data-jump="${chId}">${esc(g.ch)}</a>`;
+      lastCh = g.ch;
+    } else {
+      body += `<div class="link">continues in the same chapter</div>`;
+    }
+
+    body += groupCard(o, order[k + 1]);
+  });
+
+  body += `</section>`;
+  return `<div class="cols"><nav class="rail" aria-label="Chapters">${rail}</nav><div>${body}</div></div>`;
+}
+
+// One group: title, scope, insights in published order, and what comes next
+function groupCard(o, next) {
+  const g = o.g;
+  const srcs = [...new Set(o.items.map(x => x.s))];
+  const ys = o.items.map(x => SRC[x.s].year).filter(Boolean).sort();
+  const span = ys.length ? `, ${ys[0] === ys[ys.length - 1] ? ys[0] : ys[0] + " to " + ys[ys.length - 1]}` : "";
+  const related = g.rel.map(r => GR[r]).filter(Boolean);
+
+  const items = o.items.map(x => insightLi(x)).join("");
+
+  let nextHtml = `<div class="l">End of the insights</div>`;
+  if (next) {
+    const label = next.g.sec !== g.sec ? "Next section" : next.g.ch !== g.ch ? "Next chapter" : "Up next";
+    nextHtml = `<div>
+      <div class="l">${label}</div>
+      <button class="lnk t" data-jump="g${next.g.id}">${esc(next.g.name)}</button>
+    </div>`;
+  }
+
+  return `<article class="grp ${o.items.some(x => x.id === S.hit) ? "hit" : ""}" id="g${g.id}"
+      data-crumb="${esc(SHORT[g.sec] + " › " + g.ch + " › " + g.name)}">
+    <div class="gh">
+      <h3>${esc(g.name)}</h3>
+      ${scopeChip(g.scope)}
+      ${g.prod ? `<span class="chip">${esc(g.prod)}</span>` : ""}
+    </div>
+    <div class="gsum">${plural(o.items.length, "insight")} from ${plural(srcs.length, "source")}${span}</div>
+    <ul class="thread">${items}</ul>
+    <div class="upnext">
+      ${nextHtml}
+      ${related.length ? `<div class="rel">
+        <span>Related elsewhere:</span>
+        ${related.map(r => `<button class="lnk" data-jump="g${r.id}">${esc(r.name)}</button>`).join("")}
+      </div>` : ""}
+      ${hasPage("cmp") ? `<button class="lnk" data-cmpg="${g.id}">Compare</button>` : ""}
+    </div>
+  </article>`;
+}
+</script>
+
+

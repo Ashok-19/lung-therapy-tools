@@ -1,0 +1,286 @@
+
+<script>
+/* ==========================================================================
+ * Compare page: the focus country reports side by side, one section at a time.
+ * Each column is one country's report for the chosen section, with the same
+ * bullets, source markers and evidence as its Country reports page.
+ * Sections are matched across reports by name, ignoring the country name and
+ * any words in brackets, so "Customer Experience (CX, CSAT & Estimated NPS)"
+ * and "CUSTOMER EXPERIENCE" are the same section.
+ *
+ * Any other report (for example the global competitor report, whose sections are
+ * companies) has its own choice at the top: its sections side by side as columns,
+ * one subsection at a time.
+ * ========================================================================== */
+
+// The focus countries' reports, in Config tab order (a focus country with no report tab has nothing to compare)
+let CMP_REPORTS;
+onData(() => { CMP_REPORTS = REPORTS.filter(r => r.country && r.items); });
+// Other reports with at least two sections: compared section by section (company by company)
+let CMP_OTHER;
+onData(() => { CMP_OTHER = REPORTS.filter(r => !r.country && r.items && new Set(r.items.map(x => x.sec)).size > 1); });
+
+// Section name -> key shared by all reports
+function sectionKey(sec, country) {
+  return outlineName(sec, country)
+    .replace(/\([^)]*\)/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+// Sections across the reports, in reading order. A section only some reports have
+// goes in after the section that comes before it in those reports.
+let CMP_SECTIONS;
+onData(() => {
+  CMP_SECTIONS = (() => {
+    const out = [];   // { key, name }
+    CMP_REPORTS.forEach(r => {
+      let at = -1;
+      [...new Set(r.items.map(x => x.sec))].forEach(sec => {
+        const key = sectionKey(sec, r.name);
+        const i = out.findIndex(s => s.key === key);
+        if (i >= 0) { at = i; return; }
+        const name = outlineName(sec, r.name).replace(/\s*\([^)]*\)/g, "").trim();
+        out.splice(at + 1, 0, { key, name });
+        at++;
+      });
+    });
+    return out;
+  })();
+});
+
+// Section of the Insights page -> the report section sharing most words with it
+function reportSectionFor(sec) {
+  const words = s => s.toLowerCase().split(/[^a-z]+/).filter(w => w.length > 3 && w !== "insights");
+  const want = words(sec);
+  let best = null;
+  let most = 0;
+  CMP_SECTIONS.forEach(s => {
+    const n = words(s.key).filter(w => want.includes(w)).length;
+    if (n > most) { most = n; best = s.key; }
+  });
+  return best;
+}
+
+// The filter bar: what to compare, which section, and which columns to show.
+// secs: [{ key, name }], cur: the shown section, kind: "sec" (country sections) or "rsec" (report subsections),
+// cols: [{ name, on }], hideKey: "cmhide" or "cmrhide", colsLabel: "Countries" or "Companies"
+// Each choice shows s.no before its name when it has one
+function cmpFilters(secs, cur, kind, cols, hideKey, colsLabel) {
+  const modes = [...(CMP_REPORTS.length >= 2 ? [["", "Countries"]] : []), ...CMP_OTHER.map(r => [r.name, repName(r) + " by " + cmpUnit(r)])];
+  const i = secs.indexOf(cur);
+  const step = (d, label, sym) => {
+    const to = secs[i + d];
+    return `<button class="cmpstep" ${to ? `data-cmstep="${esc(to.key)}" data-cmkind="${kind}"` : "disabled"} aria-label="${label}">${sym}</button>`;
+  };
+  return `<div class="fbar cmpbar"><div class="cmpf">
+    ${modes.length > 1 ? `<div class="cmpg">
+      <span class="cmpl">Compare</span>
+      <div class="seg cmpmode" role="tablist" aria-label="What to compare">
+        ${modes.map(([k, l]) => `<button role="tab" aria-pressed="${(S.cmp.rep || "") === k}" data-cmrep="${esc(k)}">${esc(l)}</button>`).join("")}
+      </div>
+    </div>` : ""}
+    <div class="cmpg">
+      <label class="cmpl" for="cmsel">Section</label>
+      <div class="cmpsel">
+        ${step(-1, "Previous section", "‹")}
+        <select id="cmsel" data-cmkind="${kind}">
+          ${secs.map(s => `<option value="${esc(s.key)}" ${s === cur ? "selected" : ""}>${s.no ? esc(s.no) + ". " : ""}${esc(s.name)}</option>`).join("")}
+        </select>
+        ${step(1, "Next section", "›")}
+      </div>
+    </div>
+    <div class="cmpg">
+      <span class="cmpl">${esc(colsLabel)}</span>
+      <div class="cmpwho">
+        ${cols.map(c => `<button class="cmpchk ${c.on ? "on" : ""}" data-${hideKey}="${esc(c.name)}" aria-pressed="${c.on}">
+          <i aria-hidden="true"></i>${esc(c.label || c.name)}</button>`).join("")}
+      </div>
+    </div>
+  </div></div>`;
+}
+
+// What a report's sections are, for labels: "company" when every section names a Config product company
+function cmpUnit(r) {
+  const cos = CFG.products.map(p => p.company.toLowerCase());
+  const secs = [...new Set(r.items.map(x => x.sec))];
+  return secs.some(s => cos.some(c => c && (c.includes(s.toLowerCase()) || s.toLowerCase().includes(c)))) ? "company" : "section";
+}
+
+// One column: a report's insights, with subsection (when asked), subtheme and group headings
+function cmpColumn(title, items, open, emptyMsg, showCh) {
+  let body = "";
+  if (!items.length) {
+    body = `<div class="gap">${esc(emptyMsg)}</div>`;
+  } else {
+    let lastCh = null;
+    let lastSub = null;
+    let lastGrp = null;
+    let list = "";
+    items.forEach(x => {
+      if (showCh && x.ch !== lastCh) {
+        body += list;
+        list = "";
+        if (x.ch) body += `<h3 class="cmpch">${esc(x.ch)}</h3>`;
+        lastCh = x.ch;
+        lastSub = null;
+        lastGrp = null;
+      }
+      if ((x.sub || "") !== lastSub) {
+        body += list;
+        list = "";
+        if (x.sub) body += `<h3 class="cmpch">${esc(x.sub)}</h3>`;
+        lastSub = x.sub || "";
+        lastGrp = null;
+      }
+      if (x.grp !== lastGrp) {
+        body += list;
+        list = "";
+        if (x.grp) body += `<h4 class="rgrp">${esc(x.grp)}</h4>`;
+        lastGrp = x.grp;
+      }
+      if (!list) { body += `<ul class="rlist">`; list = `</ul>`; }
+      body += reportItem(x);
+    });
+    body += list;
+  }
+  return `<section class="cmpcol">
+      <div class="cmphead"><h2>${esc(title)}</h2>${open}</div>
+      ${body}
+    </section>`;
+}
+
+// Subsection name -> key shared by all sections of a report (brackets and numbering ignored)
+const cmpSubKey = ch => String(ch || "").replace(/\([^)]*\)/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+// Another report's sections (companies) side by side, one subsection at a time
+function compareReport(r) {
+  const ri = REPORTS.indexOf(r);
+  const items = r.items.map((x, k) => ({ ...x, k: "c" + ri + "-" + k, tab: r.tab }));
+  const cols = [...new Set(items.map(x => x.sec))];
+  const subs = [];
+  items.forEach(x => {
+    const key = cmpSubKey(x.ch);
+    if (!subs.some(s => s.key === key)) subs.push({ key, name: String(x.ch || "").replace(/\s*\([^)]*\)/g, "").trim() || "Other" });
+  });
+  const plain = reportNumbers(r).mode === "none";
+  subs.forEach((s, k) => { s.no = plain ? "" : String(k + 1); });
+  const sub = subs.find(s => s.key === S.cmp.rsec) || subs[0];
+  const shown = cols.filter(c => !(S.cmp.rhide || []).includes(c));
+  const unit = cmpUnit(r);
+  const Unit = unit[0].toUpperCase() + unit.slice(1);
+
+  const bar = cmpFilters(subs, sub, "rsec",
+    cols.map(c => ({ name: c, label: outlineName(c, ""), on: shown.includes(c) })),
+    "cmrhide", Unit === "Company" ? "Companies" : "Sections");
+
+  const html = shown.map(c => cmpColumn(
+    outlineName(c, ""),
+    items.filter(x => x.sec === c && cmpSubKey(x.ch) === sub.key),
+    `<button class="lnk" data-country="${esc(r.name)}">Open report</button>`,
+    `${outlineName(c, "")} has no ${sub.name} insights in this report.`,
+    false
+  )).join("");
+
+  return `${bar}
+    <div class="rdoc">
+      <h1 class="rtitle">${esc(sub.name)}</h1>
+      <p class="rhint">${esc(repName(r))}: each column is one ${esc(unit)}. Select an insight to see its evidence, or a <span class="rpill">n</span> marker to open its source.</p>
+      <div class="cmpgrid ${shown.length > 3 ? "wide" : ""}" style="--n:${shown.length}">${html}</div>
+    </div>`;
+}
+
+function comparePage() {
+  const other = CMP_OTHER.find(r => r.name === S.cmp.rep);
+  if (other || (CMP_REPORTS.length < 2 && CMP_OTHER.length)) return compareReport(other || CMP_OTHER[0]);
+  if (CMP_REPORTS.length < 2) {
+    return `<div class="empty"><h3>Nothing to compare yet</h3><p class="muted">Compare needs report tabs for at least two focus countries.</p></div>`;
+  }
+
+  const m = S.cmp;
+  // Section numbers follow the first report's numbering (Config Report table): its place in the
+  // list from that report's Start, or a custom number the first report that has the section gives it
+  const first = reportNumbers(CMP_REPORTS[0]);
+  CMP_SECTIONS.forEach((s, k) => { s.no = first.mode === "none" ? "" : String(first.start + k); s.got = false; });
+  if (first.mode === "custom") {
+    CMP_REPORTS.forEach(r => {
+      const nums = reportNumbers(r);
+      [...new Set((r.items || []).map(x => x.sec))].forEach((sec, i) => {
+        const s = CMP_SECTIONS.find(x => x.key === sectionKey(sec, r.name));
+        if (!s || s.got) return;
+        s.got = true;
+        if (nums.sec(i, sec) !== nums.auto(i)) s.no = nums.sec(i, sec);
+      });
+    });
+  }
+  const sec = CMP_SECTIONS.find(s => s.key === m.sec) || CMP_SECTIONS[0];
+  const shown = CMP_REPORTS.filter(r => !(m.hide || []).includes(r.name));
+
+  const bar = cmpFilters(CMP_SECTIONS, sec, "sec",
+    CMP_REPORTS.map(r => ({ name: r.name, label: repName(r), on: shown.includes(r) })), "cmhide", "Countries");
+
+  const cols = shown.map(r => {
+    const ri = REPORTS.indexOf(r);
+    const items = r.items
+      .map((x, k) => ({ ...x, k: "c" + ri + "-" + k, tab: r.tab }))
+      .filter(x => sectionKey(x.sec, r.name) === sec.key);
+    return cmpColumn(repName(r), items,
+      `<button class="lnk" data-country="${esc(r.name)}">Open ${esc(pageLabel("cty") || "report")}</button>`,
+      `The ${repName(r)} report has no ${sec.name} section.`, true);
+  }).join("");
+
+  return `${bar}
+    <div class="rdoc">
+      <h1 class="rtitle">${esc(sec.name)}</h1>
+      <p class="rhint">Each column is that country's report for this section. Select an insight to see its evidence, or a <span class="rpill">n</span> marker to open its source.</p>
+      <div class="cmpgrid" style="--n:${shown.length}">${cols}</div>
+    </div>`;
+}
+
+// Section choice from the drop-down
+document.addEventListener("change", e => {
+  if (e.target.id !== "cmsel") return;
+  if (e.target.dataset.cmkind === "rsec") S.cmp.rsec = e.target.value;
+  else S.cmp.sec = e.target.value;
+  render();
+  scrollTo(0, 0);
+});
+
+// Section and country choices
+document.addEventListener("click", e => {
+  const st = e.target.closest("[data-cmstep]");
+  if (st) {
+    if (st.dataset.cmkind === "rsec") S.cmp.rsec = st.dataset.cmstep;
+    else S.cmp.sec = st.dataset.cmstep;
+    render();
+    scrollTo(0, 0);
+    return;
+  }
+  const md = e.target.closest("[data-cmrep]");
+  if (md) { S.cmp.rep = md.dataset.cmrep; render(); scrollTo(0, 0); return; }
+  const rh = e.target.closest("[data-cmrhide]");
+  if (rh) {
+    const hide = new Set(S.cmp.rhide || []);
+    const name = rh.dataset.cmrhide;
+    const r = CMP_OTHER.find(x => x.name === S.cmp.rep) || CMP_OTHER[0];
+    const all = new Set(r.items.map(x => x.sec)).size;
+    if (hide.has(name)) hide.delete(name);
+    else if (all - hide.size > 2) hide.add(name);   // keep at least two columns
+    S.cmp.rhide = [...hide];
+    render();
+    return;
+  }
+  const c = e.target.closest("[data-cmhide]");
+  if (c) {
+    const hide = new Set(S.cmp.hide || []);
+    const name = c.dataset.cmhide;
+    if (hide.has(name)) hide.delete(name);
+    else if (CMP_REPORTS.length - hide.size > 2) hide.add(name);   // keep at least two countries
+    S.cmp.hide = [...hide];
+    render();
+  }
+});
+</script>
+
+

@@ -1,0 +1,1320 @@
+
+<script>
+/* ==========================================================================
+ * main: shared data and helpers, insight rendering, filters, source drawer,
+ * routing, figure viewer, search and scroll tracking.
+ * Loaded before the page files. index.html starts the app once all are loaded.
+ * Nothing here is project-specific: settings and lists come from the Config tab
+ * (published as DATA.cfg), content comes from the other sheet tabs.
+ * ========================================================================== */
+
+/* ---------- published sheet data and Config tab settings ---------- */
+// The data can arrive again without reloading the page (after a save in Edit mode): every value
+// worked out from it is set in an onData step, and setData runs all the steps again.
+let D, CFG, INS, GR, SRC, SECS, SHORT, QUESTION, FOCUS, HIDDEN_REPORTS, RINS, REPORTS, REPORT_NAMES, CHAPTERS;
+const DATA_STEPS = [];
+function onData(step) {
+  DATA_STEPS.push(step);
+  step();
+}
+function setData(data) {
+  window.DATA = data;
+  DATA_STEPS.forEach(step => step());
+}
+
+// Edit mode (edit.html, sent only to the accounts in the Config Editors row): on is true while
+// the page shows its edit buttons
+const ED = { on: false };
+// An edit button, shown only in Edit mode. what says what it edits (see edit.html).
+// An item's own saved changes are in the History tab of its editor.
+// It is a small icon (a pencil, or a plus for "Add ...") with label as its tooltip and name; with
+// cls "edmi" it is a line of text in an edit menu (edMenu).
+const edBtn = (what, label = "Edit", cls = "") => {
+  if (!ED.on) return "";
+  const d = `data-ed="${esc(JSON.stringify(what))}"`;
+  if (/\bedmi\b/.test(cls)) return `<button class="edbtn ${cls}" role="menuitem" ${d}>${esc(label)}</button>`;
+  return edIcon(/^Add\b/.test(label) ? "add" : "edit", label, d, cls);
+};
+
+// Edit mode icons, 24 x 24, drawn in the text colour
+const ED_SVG = {
+  edit: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  add: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="12" cy="5.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.7" fill="currentColor" stroke="none"/>',
+  num: '<path d="M9.5 4L7.5 20M16.5 4l-2 16M4.5 9h16M3.5 15h16"/>',
+  find: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>',
+  history: '<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>'
+};
+const edSvg = (k, n = 16) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ED_SVG[k]}</svg>`;
+// A small icon button; its label is the tooltip and what a screen reader says (kept as hidden text too)
+const edIcon = (k, label, attrs, cls = "") =>
+  `<button class="edbtn edi ${cls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${edSvg(k)}<span class="edsr">${esc(label)}</span></button>`;
+// Several edit actions behind one icon (k: "more" for ⋮, or "edit"); items are edBtn(..., "edmi")
+const edMenu = (label, items, k = "more") => ED.on && items
+  ? `<span class="edmw">${edIcon(k, label, 'data-edkebab="1" aria-haspopup="menu" aria-expanded="false"')}<span class="edkm" role="menu" aria-label="${esc(label)}" hidden>${items}</span></span>`
+  : "";
+
+// Quick edit (Edit mode only): text the editor can change right where it is. o names the sheet
+// cell it comes from (see qeTarget in edit.html); outside Edit mode the text is drawn as before.
+const qe = (o, html) => {
+  if (!ED.on || !html) return html;
+  const tag = /^\s*<(div|p|ul|ol|table|figure)\b/i.test(html) ? "div" : "span";
+  return `<${tag} class="qe" data-qe="${esc(JSON.stringify(o))}">${html}</${tag}>`;
+};
+
+// The page's wording from the Config tab (DATA.cfg.text), else the default (DEFAULT_TEXT in Config.gs)
+const wording = k => {
+  const v = (CFG.text || {})[k];
+  return v != null && v !== "" ? v : DEFAULT_TEXT[k];
+};
+// A report's name as the page shows it: its Report table Label, else its tab name
+const repName = r => (CFG.reportLabels || {})[String(r.name || "").toLowerCase().replace(/[\s_-]+/g, " ").trim()] || r.name;
+
+// The Insights filter choice for evidence outside the focus countries
+let OTHER_SCOPE;
+
+onData(() => {
+  D = window.DATA;
+  CFG = D.cfg;
+  OTHER_SCOPE = wording("globalName") + " and other";
+  D.map = D.map || window.MAP;
+  D.hl = D.hl || [];
+
+  INS = D.ins;
+  GR = D.groups;
+  SRC = D.src;
+
+  // Sections: order, short names and the question each section answers
+  SECS = CFG.sections.map(s => s.name);
+  SHORT = Object.fromEntries(CFG.sections.map(s => [s.name, s.short || s.name]));
+  QUESTION = Object.fromEntries(CFG.sections.map(s => [s.name, s.question || ""]));
+
+  // Countries: focus countries get full reports
+  FOCUS = CFG.countries.filter(c => c.focus).map(c => c.name);
+  // Countries whose Show report is No in the Config tab: no report tab, nothing to compare
+  HIDDEN_REPORTS = CFG.countries.filter(c => c.report === false).map(c => c.name);
+
+  // Country reports page: one tab per focus country, then any other report tab in the sheet.
+  // Each report's items are in sheet order; their verbatims and figures are in RINS, with ids "r0", "r1"...
+  RINS = D.rins || [];
+  REPORTS = [
+    ...FOCUS.filter(c => !HIDDEN_REPORTS.includes(c))
+      .map(c => (D.reports || []).find(r => r.name === c) || { name: c, country: true, items: null }),
+    ...(D.reports || []).filter(r => !r.country)
+  ];
+  REPORTS.forEach(r => (r.items || []).forEach(it => (it.b || []).forEach(b => {
+    if (b.e) RINS[+b.e.slice(1)].t = it.h || it.t;
+  })));
+  REPORT_NAMES = REPORTS.map(r => r.name);
+
+  // Subsections in the order the groups were published
+  CHAPTERS = {};
+  GR.forEach(g => {
+    CHAPTERS[g.sec] = CHAPTERS[g.sec] || [];
+    if (!CHAPTERS[g.sec].includes(g.ch)) CHAPTERS[g.sec].push(g.ch);
+  });
+});
+
+// An insight or report verbatim by id: numbers are insights, "r12" is a report verbatim
+const byId = id => String(id)[0] === "r" ? RINS[+String(id).slice(1)] : INS[+id];
+
+/* ---------- small helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]
+));
+
+// Short source label: publisher (or title) and year
+const srcTag = n => {
+  const s = SRC[n];
+  if (!s) return "";
+  const p = (s.pub || s.title).split(/[\/(]/)[0].trim();
+  const name = p.length > 34 ? p.slice(0, 32) + "…" : p;
+  return name + (s.year ? ", " + s.year : "");
+};
+
+const scopeChip = c =>
+  `<span class="chip scope ${FOCUS.includes(c) ? "" : "glob"}" title="Geographic scope of this evidence">${esc(c)}</span>`;
+
+// Show source panel = No: no side panel, a source opens its original link in a new tab
+let PANEL;
+onData(() => { PANEL = CFG.sourcePanel !== false; });
+const srcUrl = n => (SRC[n] || {}).open || "";
+const srcLink = (n, cls, label, attrs = "") => srcUrl(n)
+  ? `<a class="${cls}" href="${esc(srcUrl(n))}" target="_blank" rel="noopener"${attrs}>${label}</a>`
+  : `<span class="${cls}"${attrs}>${label}</span>`;
+
+const srcBtn = x => PANEL
+  ? `<button class="srcbtn" data-src="${x.s}" data-ins="${x.id}">${esc(srcTag(x.s))}</button>`
+  : srcLink(x.s, "srcbtn", esc(srcTag(x.s)));
+
+// Two names are the same when they match ignoring case and extra spaces
+const sameName = (a, b) => String(a || "").trim().replace(/\s+/g, " ").toLowerCase() === String(b || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// Text to an id-safe name, used for heading anchors
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+// A report's section and subsection numbers, from the Config Report and Heading number tables:
+// Automatic (1, 1.1 ... in sheet order, from its Start number), Custom (a heading's own number where
+// it has one, else the automatic one) or None (no numbers: each gives "").
+// sec(i, name): the number of section i (0-based); ch(secNo, j, sec, name): subsection j of that section.
+function reportNumbers(r) {
+  const k = s => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const set = (CFG.numbering || []).find(n => k(n.report) === k(r.name)) || {};
+  const mode = set.mode || "auto";
+  const start = set.start == null ? 1 : set.start;
+  const own = {};
+  if (mode === "custom") (CFG.headingNumbers || []).filter(h => k(h.report) === k(r.name)).forEach(h => { own[k(h.sec) + "|" + k(h.ch)] = h.n; });
+  return {
+    mode, start,
+    sec: (i, name) => mode === "none" ? "" : own[k(name) + "|"] || String(start + i),
+    ch: (secNo, j, sec, name) => mode === "none" ? "" : own[k(sec) + "|" + k(name)] || (secNo ? secNo + "." : "") + (j + 1),
+    auto: (i, j) => j == null ? String(start + i) : (start + i) + "." + (j + 1)
+  };
+}
+
+/* ---------- pages: the Page table of the Config tab, in their order ---------- */
+// Config page key -> the page's id in this code
+const PAGE_IDS = { home: "home", insights: "ins", reports: "cty", compare: "cmp", voice: "sov" };
+let NAV;
+onData(() => { NAV = CFG.pages.map(p => ({ id: PAGE_IDS[p.key], label: p.label || p.key })).filter(p => p.id); });
+const hasPage = id => NAV.some(p => p.id === id);
+// A page's name in the top bar, as set in the Config tab
+const pageLabel = id => (NAV.find(p => p.id === id) || {}).label || "";
+
+/* ---------- page state (kept in the address bar) ---------- */
+const NO_FILTERS = () => ({ c: "", y: "", t: "" });
+
+let S = {
+  page: NAV.length ? NAV[0].id : "home",
+  f: NO_FILTERS(),
+  more: false,
+  country: REPORT_NAMES[0] || "",
+  // Compare page: rep "" compares the country reports (sec: section key, hide: countries hidden);
+  // rep = another report's name compares its sections (companies) side by side (rsec: subsection key, rhide: hidden)
+  cmp: { sec: "", hide: [], rep: "", rsec: "", rhide: [] },
+  hit: null,
+  hitR: null,  // report insight to highlight after a search
+  vc: ""       // Share of voice page: country filter
+};
+
+function saveHash() {
+  try {
+    const o = { p: S.page, f: S.f, c: S.country, m: S.cmp, v: S.vc };
+    history.replaceState(null, "", "#" + encodeURIComponent(JSON.stringify(o)));
+  } catch (e) { /* address bar not available, e.g. inside the sheet preview */ }
+}
+
+function loadHash() {
+  try {
+    const o = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+    if (hasPage(o.p)) S.page = o.p;
+    Object.keys(S.f).forEach(k => { if (o.f && o.f[k] != null) S.f[k] = o.f[k]; });
+    if (REPORT_NAMES.includes(o.c)) S.country = o.c;
+    if (D.voice && D.voice.countries.includes(o.v)) S.vc = o.v;
+    if (o.m) {
+      S.cmp = {
+        sec: String(o.m.sec || ""),
+        hide: Array.isArray(o.m.hide) ? o.m.hide : [],
+        rep: REPORT_NAMES.includes(o.m.rep) ? o.m.rep : "",
+        rsec: String(o.m.rsec || ""),
+        rhide: Array.isArray(o.m.rhide) ? o.m.rhide : []
+      };
+    }
+  } catch (e) { /* no saved state */ }
+}
+
+/* ==========================================================================
+ * Insight rendering
+ * ========================================================================== */
+
+/* ---------- markdown: sheet text can hold tables, lists, bold text and line breaks ---------- */
+
+// Inline markdown on escaped text: **bold**, *italic*, <br> line breaks and web links
+function mdInline(s) {
+  // A backslash keeps the character after it as written (\* \| \- \# \< ...): it is held aside
+  // while the formatting is read, then put back
+  const kept = [];
+  // A markdown link, [text](https://...): held aside like the kept characters, then drawn as a link
+  // that opens in a new tab
+  const links = [];
+  const held = String(s).replace(/\\([\\*|_\[\]<>#.)+•-])/g, (m, c) => "\u0001" + (kept.push(c) - 1) + "\u0002")
+    .replace(/\[([^\[\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, (m, t, u) => "\u0003" + (links.push([t, u]) - 1) + "\u0004");
+  const back = h => h.replace(/\u0001(\d+)\u0002/g, (m, i) => esc(kept[+i]));
+  return esc(held)
+    .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
+    .replace(/&amp;nbsp;/g, "&nbsp;")
+    .replace(/\*\*\*(\S(?:.*?\S)?)\*\*\*/g, "<b><i>$1</i></b>")
+    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "<b>$1</b>")
+    .replace(/\*\*/g, "")
+    .replace(/(^|[^\w*])\*(\S(?:[^*]*?\S)?)\*(?![\w*])/g, "$1<i>$2</i>")
+    .replace(/(https?:\/\/[^\s<\u0001]+[^\s<.,;:!?)\]'"\u0001\u0002])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')
+    .replace(/\u0001(\d+)\u0002/g, (m, i) => esc(kept[+i]))
+    .replace(/\u0003(\d+)\u0004/g, (m, i) => `<a class="mdlink" href="${esc(links[+i][1])}" target="_blank" rel="noopener">${back(esc(links[+i][0]))}</a>`);
+}
+
+// Text -> blocks in reading order: paragraphs, lists, headings and tables.
+// A run of two or more lines with "|" is a table; "- ", "* ", "• " or "1. " starts a list item;
+// a blank line ends a paragraph, a single line break stays a line break.
+function mdBlocks(text) {
+  // A table written on one line marks each new row with "||"
+  const pipes = l => l.replace(/\\\|/g, "").split("|").length - 1;
+  const lines = String(text).replace(/\r/g, "").split("\n")
+    .flatMap(l => pipes(l) > 1 ? l.replace(/\|\|/g, "|\n|").split("\n") : [l]);
+  const isRow = l => pipes(l) > 0;
+  const item = l => l.match(/^(\s*)(?:([-*•])|(\d+)[.)])\s+(.*)$/);
+  const blocks = [];
+  let cur = null;
+  const push = (kind, line, extra) => {
+    if (!cur || cur.kind !== kind || (extra && cur.ordered !== extra.ordered)) {
+      cur = { kind, lines: [], ...extra };
+      blocks.push(cur);
+    }
+    cur.lines.push(line);
+  };
+
+  lines.forEach((l, i) => {
+    // A table row: next to another pipe line, or a line on its own with two or more pipes
+    const row = isRow(l) && (isRow(lines[i - 1] || "") || isRow(lines[i + 1] || "") || pipes(l) > 1);
+    const it = item(l);
+    if (!l.trim()) cur = null;
+    else if (row) push("table", l);
+    else if (/^\s*#{1,6}\s+/.test(l)) { cur = null; push("head", l.replace(/^\s*#+\s+/, "")); cur = null; }
+    else if (it) {
+      // An indented item (two spaces per level) is a sub-item of the list it is in
+      const ind = Math.floor(it[1].replace(/\t/g, "  ").length / 2);
+      const ordered = !!it[3];
+      if (cur && cur.kind === "list" && (ind > 0 || cur.ordered === ordered)) {
+        cur.lines.push(it[4]); cur.ind.push(ind); cur.ord.push(ordered);
+      } else {
+        cur = { kind: "list", lines: [it[4]], ordered, ind: [ind], ord: [ordered] };
+        blocks.push(cur);
+      }
+    }
+    else push("text", l);
+  });
+  return blocks;
+}
+
+// opts.merge: a row whose first cell is empty joins the first cell of the row above
+// (one tall cell over several rows)
+// Header rows: every row above the rule line ("|---|"). With two or more header rows, an empty
+// header cell joins the cell above it, or else the cell to its left (one wide cell over several columns)
+function mdTable(lines, opts = {}) {
+  const clean = s => s.trim();
+  const isRule = l => /^[\s|:-]+$/.test(l) && /-{3,}/.test(l);
+  const cells = l => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(clean);
+  const ruleAt = lines.findIndex(isRule);
+  let rows = lines.filter(l => !isRule(l)).map(cells);
+  if (rows.length > 1 && rows[0].every(c => !c)) rows = rows.slice(1);   // empty header row
+  // The rows above the rule line are header rows (the first row only, when the table has no rule line above it)
+  const above = ruleAt > 0 ? lines.slice(0, ruleAt).filter(l => !cells(l).every(c => !c)).length : 0;
+  const nHead = ruleAt >= 0 && rows.length > 1 ? Math.min(Math.max(1, above), rows.length - 1) : 0;
+  const heads = rows.splice(0, nHead);
+  const head = heads[0] || null;
+  // How many rows each first cell spans (0: joined to the one above)
+  const span = rows.map(() => 1);
+  if (opts.merge) {
+    let anchor = -1;
+    rows.forEach((r, i) => {
+      if (!r[0] && anchor >= 0) { span[anchor]++; span[i] = 0; }
+      else anchor = i;
+    });
+  }
+  const n = Math.max(...heads.map(r => r.length), ...rows.map(r => r.length));
+  // Column alignment from the rule line: "---:" right, ":---:" centre
+  const rule = lines.find(isRule);
+  const al = rule ? cells(rule).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : "") : [];
+  const at = j => al[j] ? ` style="text-align:${al[j]}"` : "";
+  // opts.hl { column, words }: in the column whose header holds that text, the words themselves are highlighted
+  const hlHead = heads[heads.length - 1] || [];
+  const hlCol = opts.hl && head ? hlHead.findIndex(c => plainMd(c).toLowerCase().includes(opts.hl.column.toLowerCase())) : -1;
+  const hlWords = hlCol < 0 ? [] : opts.hl.words.filter(Boolean).sort((a, b) => b.length - a.length);
+  const hlRe = hlWords.length ? new RegExp("\\b(" + hlWords.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "gi") : null;
+  // Only the text between tags is marked, so links and attributes stay as they are
+  const cellHtml = (c, j) => {
+    const h = mdCell(c);
+    return j === hlCol && hlRe ? h.split(/(<[^>]*>)/).map(p => p[0] === "<" ? p : p.replace(hlRe, `<mark class="hl">$1</mark>`)).join("") : h;
+  };
+  const td = (c, j, i) => j > 0 ? `<td${at(j)}>${cellHtml(c, j)}</td>`
+    : span[i] === 0 ? "" : `<td class="c0"${span[i] > 1 ? ` rowspan="${span[i]}"` : ""}${at(j)}>${cellHtml(c, j)}</td>`;
+  return `<div class="tw"><table class="vt cols${n}${heads.length > 1 ? " hrows" : ""}">
+    ${heads.length > 1 ? `<colgroup>${Array.from({ length: n }, () => "<col>").join("")}</colgroup>` : ""}
+    ${heads.length ? `<thead>${headRows(heads, n).map(r => `<tr>${r.join("")}</tr>`).join("")}</thead>` : ""}
+    <tbody>${rows.map((r, i) => `<tr>${r.map((c, j) => td(c, j, i)).join("")}</tr>`).join("")}</tbody>
+  </table></div>`;
+
+  // Header cells as <th>: one row as it is; with several rows, empty cells join the cell above or to the left
+  function headRows(hs, n) {
+    if (hs.length === 1) return [hs[0].map((c, j) => `<th${at(j)}>${mdInline(c)}</th>`)];
+    const g = hs.map(r => Array.from({ length: n }, (x, j) => ({ t: r[j] || "", rs: 1, cs: 1, gone: false })));
+    g.forEach((r, i) => r.forEach((c, j) => {
+      if (c.t) return;
+      // under a filled cell that is one column wide: that cell gets taller
+      let k = i - 1;
+      while (k >= 0 && g[k][j].gone) k--;
+      if (k >= 0 && g[k][j].t && g[k][j].cs === 1 && i > 0) { g[k][j].rs++; c.gone = true; return; }
+      // else beside a filled cell in the same row: that cell gets wider
+      let m = j - 1;
+      while (m >= 0 && r[m].gone && !r[m].t) m--;
+      if (m >= 0 && r[m].t) { r[m].cs++; c.gone = true; }
+    }));
+    return g.map(r => r.filter(c => !c.gone).map(c =>
+      `<th${c.rs > 1 ? ` rowspan="${c.rs}"` : ""}${c.cs > 1 ? ` colspan="${c.cs}"` : ""}>${mdInline(c.t)}</th>`));
+  }
+}
+
+// A table cell. <br>-separated lines that are "- " items make a bulleted list, after any plain
+// lines before them; two spaces before the "- " make a sub-item ("- Item<br>  - Sub-item")
+function mdCell(c) {
+  const parts = c.split(/<br\s*\/?>/i);
+  const all = parts.map(p => p.match(/^(\s*)[-*•]\s+(.*)$/));
+  const first = all.findIndex(m => m);
+  if (!c.trim() || first < 0 || all.slice(first).some(m => !m)) return mdInline(c);
+  const items = all.slice(first);
+  let h = first ? parts.slice(0, first).map(p => mdInline(p.trim())).join("<br>") : "";
+  const open = [];   // indent of each open list
+  items.forEach(m => {
+    const ind = m[1].replace(/\t/g, "  ").length;
+    if (!open.length || ind > open[open.length - 1]) { h += "<ul><li>"; open.push(ind); }
+    else {
+      while (open.length > 1 && ind < open[open.length - 1]) { h += "</li></ul>"; open.pop(); }
+      h += "</li><li>";
+    }
+    h += mdInline(m[2]);
+  });
+  while (open.length) { h += "</li></ul>"; open.pop(); }
+  return h;
+}
+
+// Text as HTML blocks. pClass is the class of its paragraphs.
+function mdHtml(text, pClass = "md", opts = {}) {
+  return mdBlocks(text).map(b => {
+    if (b.kind === "table") return mdTable(b.lines, opts);
+    if (b.kind === "head") return `<p class="${pClass} mdh">${mdInline(b.lines[0])}</p>`;
+    if (b.kind === "list") return mdListHtml(b, l => mdInline(l));
+    return `<p class="${pClass}">${b.lines.map(mdInline).join("<br>")}</p>`;
+  }).join("");
+}
+
+// A list block as nested lists: each item's level (b.ind) opens or closes sub-lists
+function mdListHtml(b, item) {
+  const ind = b.ind || b.lines.map(() => 0);
+  const ord = b.ord || b.lines.map(() => b.ordered);
+  let h = "";
+  const open = [];
+  b.lines.forEach((l, i) => {
+    const lv = Math.min(ind[i], open.length);
+    if (!open.length || lv >= open.length) {
+      const tag = ord[i] ? "ol" : "ul";
+      h += `<${tag} class="mdl">`;
+      open.push(tag);
+    } else {
+      while (open.length > lv + 1) h += `</li></${open.pop()}>`;
+      h += "</li>";
+    }
+    h += `<li>${item(l)}`;
+  });
+  while (open.length) h += `</li></${open.pop()}>`;
+  return h;
+}
+
+// Verbatim text as markdown: lines, lists and tables show as the sheet writes them.
+function markdownBody(v) {
+  // A verbatim that is only a table inside quote marks ("| a | b ||---|---|| 1 | 2 |"): the table without the marks
+  const qt = String(v).trim().match(/^["“”]\s*(\|[\s\S]*\|)\s*["“”]$/);
+  if (qt) v = qt[1];
+  const blocks = mdBlocks(v);
+  // The text shows as written: quote marks only where the sheet has them
+  const q = l => `<span class="vq">${mdInline(l)}</span>`;
+  if (blocks.length === 1 && blocks[0].kind === "text") {
+    return `<span class="vtext">${blocks[0].lines.map(l => mdInline(l)).join("<br>")}</span>`;
+  }
+  return blocks.map(b => {
+    if (b.kind === "table") return mdTable(b.lines);
+    if (b.kind === "head") return `<p class="vtext mdh">${mdInline(b.lines[0])}</p>`;
+    if (b.kind === "list") return mdListHtml(b, q);
+    return `<p class="vtext">${b.lines.map(q).join("<br>")}</p>`;
+  }).join("");
+}
+
+/* ---------- figures: Drive images, loaded from the server when shown ---------- */
+// A figure is asked for when it comes near the screen, then every other figure on the page is
+// fetched in the background, a few per server call and a few calls at once. Each loaded figure is
+// also kept in the browser (IndexedDB) for FIG_KEEP_DAYS, so the next visit shows it at once.
+// Until it arrives, a figure shows as a soft blurred copy of itself at its real size (the tiny
+// preview Publish saves, see figureInfo_ in Publish.gs). A figure published before that shows a
+// light grey box instead, never a broken image.
+const FIGS = {};          // Drive file ID -> image data, once loaded
+const FIG_WAIT = {};      // Drive file ID -> loading
+const FIG_CB = {};        // Drive file ID -> functions waiting for it (figGet)
+const FIG_QUEUE = [];     // Drive file IDs still to ask the server for, nearest first
+const FIG_BATCH = 3;      // figures per server call
+const FIG_CALLS = 3;      // server calls at the same time
+const FIG_KEEP_DAYS = 7;
+let figCalls = 0;
+
+// Figure buttons for an insight or report verbatim; click opens the zoom viewer
+function figures(x) {
+  return (x.im || []).map((f, k) => {
+    const info = (D && D.fig || {})[f] || {};
+    const pv = info.p && /^data:image\/[\w.+-]+;base64,[\w+/=]+$/.test(info.p) ? info.p : "";
+    const size = info.w && info.h ? `width="${+info.w}" height="${+info.h}"` : "";
+    return `<button class="figbtn ${pv ? "haspv" : ""}" data-zoom="${x.id}" data-zk="${k}" aria-label="Open figure full screen to zoom"
+        ${pv ? `style="--figpv:url('${pv}')"` : ""}>
+      ${pv ? `<span class="figpv" aria-hidden="true"></span>` : ""}
+      <img class="vimg" data-fig="${esc(f)}" ${size} ${FIGS[f] ? `src="${FIGS[f]}" alt="Figure from the source"` : `alt=""`}>
+      <span class="zhint">Click to zoom</span>
+    </button>`;
+  }).join("");
+}
+
+// The browser's own store of figures (null when the browser does not allow it)
+const FIG_DB = new Promise(ok => {
+  try {
+    const t = setTimeout(() => ok(null), 1500);
+    const r = indexedDB.open("dashFigures", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("f");
+    r.onsuccess = () => { clearTimeout(t); ok(r.result); };
+    r.onerror = r.onblocked = () => { clearTimeout(t); ok(null); };
+  } catch (e) {
+    ok(null);
+  }
+});
+
+function figStoreGet(id) {
+  return FIG_DB.then(db => db && new Promise(ok => {
+    try {
+      const q = db.transaction("f").objectStore("f").get(id);
+      q.onsuccess = () => ok(q.result && Date.now() - q.result.t < FIG_KEEP_DAYS * 86400000 ? q.result.src : null);
+      q.onerror = () => ok(null);
+    } catch (e) {
+      ok(null);
+    }
+  }));
+}
+
+function figStorePut(id, src) {
+  FIG_DB.then(db => {
+    if (!db) return;
+    try { db.transaction("f", "readwrite").objectStore("f").put({ src, t: Date.now() }, id); } catch (e) { /* not kept */ }
+  });
+}
+
+function figDone(f, src) {
+  FIGS[f] = src;
+  delete FIG_WAIT[f];
+  // alt is set only now: an image with alt text and no src shows as a broken image while it loads
+  $$(`img[data-fig="${f}"]`).forEach(i => { i.src = src; i.alt = "Figure from the source"; i.classList.remove("vfail"); });
+  (FIG_CB[f] || []).forEach(cb => cb());
+  delete FIG_CB[f];
+}
+
+function figFail(f) {
+  delete FIG_WAIT[f];
+  $$(`img[data-fig="${f}"]`).forEach(i => { i.alt = "The figure could not be loaded"; i.classList.add("vfail"); });
+  (FIG_CB[f] || []).forEach(cb => cb());
+  delete FIG_CB[f];
+}
+
+// Loads one figure (once): from the browser's store, else from the server
+function fetchFig(f) {
+  if (FIGS[f] || FIG_WAIT[f]) return;
+  FIG_WAIT[f] = true;
+  figStoreGet(f).then(src => {
+    if (src) { figDone(f, src); return; }
+    FIG_QUEUE.push(f);
+    figPump();
+  });
+}
+
+// Sends the waiting figures to the server, FIG_BATCH per call and FIG_CALLS calls at once
+function figPump() {
+  while (figCalls < FIG_CALLS && FIG_QUEUE.length) {
+    const ids = FIG_QUEUE.splice(0, FIG_BATCH);
+    figCalls++;
+    const end = () => { figCalls--; figPump(); };
+    if (window.google && google.script && google.script.run) {
+      google.script.run
+        .withSuccessHandler(json => {
+          const got = JSON.parse(json);
+          ids.forEach(id => {
+            if (got[id]) { figDone(id, got[id]); figStorePut(id, got[id]); } else figFail(id);
+          });
+          end();
+        })
+        .withFailureHandler(() => { ids.forEach(figFail); end(); })
+        .images(ids);
+    } else {
+      ids.forEach(id => (window.FIG_DATA && FIG_DATA[id] ? figDone(id, FIG_DATA[id]) : figFail(id)));   // local preview
+      end();
+    }
+  }
+}
+
+// A promise that settles when a figure has loaded (or failed), for the PDF export
+function figGet(f) {
+  if (FIGS[f]) return Promise.resolve();
+  return new Promise(ok => {
+    (FIG_CB[f] = FIG_CB[f] || []).push(ok);
+    fetchFig(f);
+  });
+}
+
+// Figures load when they come near the screen, so a long page asks only for what is read
+const figWatch = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  figWatch.unobserve(e.target);
+  const f = e.target.dataset.fig;
+  if (FIGS[f]) e.target.src = FIGS[f];
+  else fetchFig(f);
+}), { rootMargin: "800px 0px" });
+
+function loadFigs() {
+  $$("img[data-fig]:not([src]):not([data-watch])").forEach(img => {
+    img.dataset.watch = "1";
+    figWatch.observe(img);
+  });
+  // Then every other figure on the page, in the background, so it is there before it is reached
+  clearTimeout(figAhead);
+  figAhead = setTimeout(() => $$("img[data-fig]:not([src])").forEach(img => fetchFig(img.dataset.fig)), 1200);
+}
+let figAhead = 0;
+new MutationObserver(() => loadFigs()).observe(document.body, { childList: true, subtree: true });
+
+// Verbatim block: its figures first, then its text or table (pipe rows) when it has any
+function verbatim(x) {
+  let v = x.v || "";
+  const image = figures(x);
+
+  // Figure reference at the start of the verbatim, e.g. "SNO_11_img2"
+  let figRef = "";
+  const m = v.match(/^(SNO_\d+_?img\d+|SNO_\d+ image\d+)\s*/i);
+  if (m) {
+    figRef = m[1];
+    v = v.slice(m[0].length);
+  }
+
+  const body = v.trim() ? markdownBody(v) : "";
+
+  let label;
+  if (image) {
+    label = `<span class="lab">Figure from the source</span>${image}` +
+      (body ? `<span class="lab" style="margin-top:12px">${x.vo ? "Translated" : "Verbatim"}</span>` : "");
+  }
+  else if (figRef) label = `<span class="lab">From figure ${esc(figRef)} in the source. The image file was not found.</span>`;
+  else label = `<span class="lab">${x.vo ? "Translated" : "Verbatim"}</span>`;
+
+  const original = x.vo
+    ? `<details style="margin-top:8px">
+         <summary class="lnk rorigsum">Show original</summary>
+         ${markdownBody(x.vo)}
+       </details>`
+    : "";
+
+  // Linked Drive files that are not images (a slide deck, a PDF) open in a new tab
+  const files = (x.fl || []).length
+    ? `<div class="meta">${x.fl.map(l => `<a class="srcbtn" href="${esc(l)}" target="_blank" rel="noopener">Open the linked figure file ↗</a>`).join("")}</div>`
+    : "";
+
+  return `<div class="vb">${label}${body}${files}${original}</div>`;
+}
+
+// Insight text as markdown: one line is inline markdown; text with line breaks, lists or tables is read as blocks.
+function txt(t) {
+  const s = String(t ?? "");
+  // One line that is a list item or a heading ("- ", "1. ", "### ") is read as a block too
+  if (s.includes("\n") || /^\s*(?:[-*•]|\d+[.)]|#{1,6})\s+\S/.test(s)) return `<div class="mdx">${mdHtml(s)}</div>`;
+  return mdInline(s);
+}
+
+// Numbered source marker: opens the source panel
+const srcPill = x => !SRC[x.s] ? "" : PANEL
+  ? `<button class="rpill" data-src="${x.s}" data-ins="${x.id}" title="Source ${SRC[x.s].n}: ${esc(SRC[x.s].title)}">${SRC[x.s].n}</button>`
+  : srcLink(x.s, "rpill", SRC[x.s].n, ` title="Source ${SRC[x.s].n}: ${esc(SRC[x.s].title)}"`);
+
+// One insight. Figures show at once; clicking the insight opens its evidence card
+// (verbatim, translation and source), as in the country reports.
+function insightLi(x) {
+  const figs = figures(x);
+  const open = S.hit === x.id;
+  return `<li id="i${x.id}" class="ri xi ${figs ? "rfig" : ""} ${open ? "open hit" : ""}" data-ri="i${x.id}" tabindex="0" aria-expanded="${open}">
+    ${figs ? `<div class="rfigs">${figs}</div>` : ""}
+    <div class="rmain"><div class="rit">${txt(x.t)}</div></div>
+    <div class="rpills">${scopeChip(x.c)}${x.pr.map(p => `<span class="chip">${esc(p)}</span>`).join("")}${srcPill(x)}</div>
+    <div class="rev">${insightEvidence(x)}</div>
+  </li>`;
+}
+
+// Evidence card for one insight: source heading, then the translation with
+// "Show original", or the verbatim as written. Figure references are left out.
+function insightEvidence(x) {
+  const v = String(x.v || "").replace(/^(SNO_\d+_?img\d+|SNO_\d+ image\d+)\s*/i, "");
+  const meta = SRC[x.s];
+  const parts = [];
+  if (v.trim()) {
+    parts.push(x.vo
+      ? { l: "Original", e: { v: x.vo }, tr: { l: "Translated", t: v } }
+      : { l: "Verbatim", e: { v } });
+  }
+  const files = (x.fl || []).map(l => `<a class="btn sm" href="${esc(l)}" target="_blank" rel="noopener">Open the linked figure file ↗</a>`).join("");
+  const card = evidenceCard({ s: { s: meta ? x.s : null, sn: meta ? String(meta.n) : "", st: "", sl: "" }, parts }, () => "");
+  return card + (files ? `<div class="rpills">${files}</div>` : "");
+}
+
+/* ==========================================================================
+ * Filters (Insights page)
+ * ========================================================================== */
+let YEARS, TYPES;
+onData(() => {
+  YEARS = [...new Set(Object.values(SRC).map(s => s.year).filter(Boolean))].sort().reverse();
+  TYPES = [...new Set(Object.values(SRC).map(s => s.grp).filter(Boolean))].sort();
+});
+
+function pass(x) {
+  const f = S.f;
+  if (f.c) {
+    if (f.c === OTHER_SCOPE) { if (FOCUS.includes(x.c)) return false; }
+    else if (x.c !== f.c) return false;
+  }
+  const s = SRC[x.s] || {};
+  if (f.y && s.year !== f.y) return false;
+  if (f.t && s.grp !== f.t) return false;
+  return true;
+}
+
+/* ==========================================================================
+ * Source drawer
+ * ========================================================================== */
+let lastFocus = null;
+let DR = { src: null, ins: null, tab: "meta", list: null };
+
+function openDrawer(src, ins, list) {
+  lastFocus = document.activeElement;
+  DR = { src: +src, ins: ins != null ? +ins : null, tab: "meta", list };
+  renderDrawer();
+  $(".drawer").classList.add("on");
+  $(".scrim").classList.add("on");
+  $(".drawer").setAttribute("aria-hidden", "false");
+  setTimeout(() => $(".dh .x").focus(), 50);
+}
+
+function closeDrawer() {
+  $(".drawer").classList.remove("on");
+  $(".scrim").classList.remove("on");
+  $(".drawer").setAttribute("aria-hidden", "true");
+  // Share of voice: the map node that was open gets focus back and loses its highlight
+  const sv = typeof SV !== "undefined" && SV.panel;
+  if (sv) {
+    SV.panel = null;
+    const key = sv.kind === "theme" ? `[data-svh="${sv.t}:${sv.h}"]` : sv.kind === "topic" ? `[data-svt="${sv.t}"]` : "[data-svroot]";
+    $$("#mmcanvas .mmn.on").forEach(b => b.classList.remove("on"));
+    const node = $("#mmcanvas " + key);
+    if (node) { node.focus({ preventScroll: true }); return; }
+  }
+  if (lastFocus && lastFocus.isConnected) lastFocus.focus();
+}
+
+// Text without markdown marks, for plain-text places (search results, titles)
+function plainMd(t) {
+  return String(t ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|\*|`)/g, "").replace(/\s+/g, " ").trim();
+}
+
+function renderDrawer() {
+  const s = SRC[DR.src] || {};
+  const d = $(".drawer");
+
+  // Evidence preview for a list of insights (from Home)
+  if (DR.list) {
+    const xs = DR.list.map(i => INS[i]);
+    d.innerHTML = `
+      <div class="dh">
+        <button class="x" aria-label="Close">✕</button>
+        <h2>Evidence preview</h2>
+        <div class="muted" style="font-size:14px;padding-bottom:12px">Verbatims behind these findings</div>
+      </div>
+      <div class="db">
+        ${xs.map(x => `<div style="margin-bottom:22px">
+          <div>${txt(x.t)}</div>
+          ${verbatim(x)}
+          <div class="meta">${scopeChip(x.c)}${srcBtn(x)}</div>
+        </div>`).join("")}
+      </div>`;
+    return;
+  }
+
+  const tabs = [
+    ["meta", "Metadata"],
+    ["src", "Original source"],
+    ...(s.notes ? [["notes", "Insights Document"]] : [])
+  ];
+  if (!tabs.some(([k]) => k === DR.tab)) DR.tab = "meta";
+  let b = "";
+
+  // Metadata: the source record from the Sources tab
+  if (DR.tab === "meta") {
+    b = `<dl>
+        <dt>Publisher</dt><dd>${esc(s.pub)}</dd>
+        <dt>Source type</dt><dd>${esc(s.type)}</dd>
+        <dt>Published</dt><dd>${esc(s.year || "Not recorded")}</dd>
+        <dt>Data period</dt><dd>${esc(s.period || "Not recorded")}</dd>
+        <dt>Geography</dt><dd>${esc(s.geo)}</dd>
+        <dt>Access</dt><dd>${esc(s.access)}</dd>
+        <dt>Sections</dt><dd>${esc(s.secs)}</dd>
+        <dt>Source number</dt><dd>${s.n}</dd>
+      </dl>
+      ${s.summary ? `<h3 style="font-size:15px;margin:20px 0 6px">Summary</h3><p style="margin-top:0">${esc(s.summary)}</p>` : ""}
+      ${s.desc ? `<h3 style="font-size:15px;margin:20px 0 6px">Description</h3><p style="margin-top:0">${esc(s.desc)}</p>` : ""}
+      ${s.method ? `<div class="method" style="margin-top:18px"><b>Methodology.</b> ${esc(s.method)}</div>` : ""}`;
+  }
+
+  // Original source: Drive files are previewed here; any other link opens in a new tab
+  else if (DR.tab === "src") {
+    if (s.preview) {
+      b = `<iframe class="dprev" src="${esc(s.preview)}" title="${esc(s.title)}" loading="lazy" allow="autoplay"></iframe>
+        <p class="muted" style="font-size:13px;margin-top:-6px">
+          If the file does not appear, you may need access to it in Google Drive.
+          <a href="${esc(s.open)}" target="_blank" rel="noopener">Open in Drive</a>
+        </p>`;
+    } else if (s.link) {
+      b = `<a class="btn pri" href="${esc(s.link)}" target="_blank" rel="noopener">Open the original source</a>
+        <p class="muted" style="font-size:13px;word-break:break-all">${esc(s.link)}</p>`;
+    } else {
+      b = `<div class="gap">No link on record for this source.</div>`;
+    }
+  }
+
+  // Insights Document: this source's tab, in Google's viewer.
+  // The whole document stays visible. A small clear layer over the tab picker button
+  // catches clicks, so it can be seen but not used to switch to another source.
+  // A second small layer does the same over the "next tab" button at the bottom.
+  else if (DR.tab === "notes") {
+    b = `<div class="notesclip">
+        <iframe src="${esc(s.notes)}" title="Insights document for ${esc(s.title)}" loading="lazy"></iframe>
+        <div class="noclick" aria-hidden="true"></div>
+        <div class="noclick next" aria-hidden="true"></div>
+      </div>`;
+  }
+
+  d.innerHTML = `
+    <div class="dh">
+      <button class="x" aria-label="Close source">✕</button>
+      <h2>${esc(s.title)}</h2>
+      <div class="meta">
+        <span class="chip">${esc(s.grp)}</span>
+        ${s.year ? `<span class="chip">${s.year}</span>` : ""}
+        <span class="chip scope">${esc((s.geo || "").split(/[;,]/)[0])}</span>
+      </div>
+      <div class="dtabs" role="tablist">
+        ${tabs.map(([k, l]) => `<button role="tab" aria-selected="${DR.tab === k}" data-dtab="${k}">${l}</button>`).join("")}
+      </div>
+    </div>
+    <div class="db">${b}</div>`;
+}
+
+/* ==========================================================================
+ * Routing and events
+ * ========================================================================== */
+const PAGES = {
+  home: () => home(),
+  ins: () => insightsPage(),
+  cty: () => countryPage(),
+  cmp: () => comparePage(),
+  sov: () => voicePage()
+};
+
+// Optional step a page runs once it is on screen (e.g. fitting a chart to its box)
+const PAGE_READY = {};
+
+// Report outline: railSpy is the section the page was last scrolled into; railLock holds
+// the section a click is scrolling to, so sections passed on the way don't open.
+let railSpy = null;
+let railLock = null;
+
+function render() {
+  railSpy = null;
+  if (!hasPage(S.page)) S.page = NAV[0].id;
+  $$(".tabs button").forEach(b => b.setAttribute("aria-current", b.dataset.page === S.page ? "page" : "false"));
+  $("main").innerHTML = PAGES[S.page]();
+  $("main").dataset.page = S.page;
+  // Search covers insights and reports, so it shows only on those pages
+  $(".search").hidden = !["ins", "cty"].includes(S.page);
+  if (PAGE_READY[S.page]) PAGE_READY[S.page]();
+  if (typeof edAfterRender === "function") edAfterRender();
+  saveHash();
+  spy();
+  syncSticky();
+}
+
+// Measures the sticky header and filter bar, so the bar sits right under the header
+// and jumps (outline, search results) land below both
+function syncSticky() {
+  const top = $(".top");
+  const root = document.documentElement.style;
+  const h = top ? top.offsetHeight : 60;
+  root.setProperty("--hdr", h + "px");
+  const bar = $("main .fbar");
+  root.setProperty("--stick", h + (bar ? bar.offsetHeight : 0) + 12 + "px");
+}
+addEventListener("resize", () => syncSticky());
+if (window.ResizeObserver && $(".top")) new ResizeObserver(() => syncSticky()).observe($(".top"));
+
+// Applies the Config settings to the page frame, then shows the first page
+function start() {
+  applyFrame();
+  loadHash();
+  render();
+}
+
+// The page frame from the Config settings: colours, logo, title and the page buttons
+function applyFrame() {
+  if (CFG.accent) {
+    const root = document.documentElement.style;
+    root.setProperty("--blue", CFG.accent);
+    root.setProperty("--focus", CFG.accent);
+    root.setProperty("--navy", `color-mix(in srgb, ${CFG.accent} 55%, #000)`);
+    root.setProperty("--tint", `color-mix(in srgb, ${CFG.accent} 8%, #fff)`);
+  }
+  const logo = $(".logo");
+  if (CFG.logo) logo.src = CFG.logo;
+  logo.hidden = !CFG.logo;
+  // Instructions button next to the logo: opens the brief section Config names in "Instructions button"
+  const inst = CFG.instructions && (CFG.brief || []).find(b => sameName(b.title, CFG.instructions));
+  // Drawn again each time, so it follows the Config after a save
+  if ($(".hinst")) $(".hinst").remove();
+  if (inst) logo.insertAdjacentHTML("beforebegin", `<button class="btn sm hinst" data-hinst="1">${esc(inst.title)}</button>`);
+  $("#q").placeholder = wording("searchText");
+  document.title = CFG.title;
+  $(".brand").innerHTML = `${qe({ set: "title" }, esc(CFG.title))}<span>${qe({ set: "subtitle" }, esc(CFG.subtitle || ""))}</span>`;
+  $(".tabs").innerHTML = NAV.map(p => `<button data-page="${p.id}">${esc(p.label)}</button>`).join("");
+}
+
+function go(page, opts = {}) {
+  if (!hasPage(page)) return;
+  S.page = page;
+  Object.assign(S, opts);
+  render();
+  if (!opts.keep) window.scrollTo(0, 0);
+}
+
+function jump(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+}
+
+// Report outline: the section whose subsections show in the side rail ("" = none open).
+function openRailSection(id) {
+  (S.railOpen = S.railOpen || {})[S.country] = id;
+  $$(".rout .rog").forEach(g => {
+    const a = g.querySelector(".ro1");
+    const on = a.dataset.rsec === id;
+    g.classList.toggle("open", on);
+    if (a.hasAttribute("aria-expanded")) a.setAttribute("aria-expanded", on);
+  });
+}
+
+function gotoGroup(gid, insId) {
+  S.hit = insId ?? null;
+  S.f = NO_FILTERS();
+  go("ins");
+  setTimeout(() => jump(insId != null ? "i" + insId : "g" + gid), 30);
+}
+
+
+document.addEventListener("click", e => {
+  // Map: a second click (or tap on touch screens) on a focus country opens its report
+  const mp = e.target.closest("path[data-mc]");
+  if (mp) {
+    const c = mp.dataset.mc;
+    const k = $("#kpi");
+    if (k && k.dataset.c === c && REPORT_NAMES.includes(c)) {
+      S.country = c;
+      go("cty");
+    } else {
+      setKpi(c);
+    }
+    return;
+  }
+
+  const t = e.target.closest("button,a");
+  if (!t) return;
+  const d = t.dataset;
+
+  if (d.mcsel) { setKpi(d.mcsel); return; }
+  if (d.fcountry) { S.f = { ...NO_FILTERS(), c: d.fcountry }; go("ins"); return; }
+
+  if (d.page) { e.preventDefault(); S.hitR = null; go(d.page); }
+  else if (d.open != null) {
+    S.f = NO_FILTERS();
+    go("ins");
+    setTimeout(() => jump("sec-" + SECS.indexOf(d.open)), 30);
+  }
+  else if (d.prev) openDrawer(null, null, JSON.parse(d.prev));
+  else if (d.src && !PANEL) { e.preventDefault(); if (srcUrl(d.src)) window.open(srcUrl(d.src), "_blank", "noopener"); }
+  else if (d.src) { e.preventDefault(); openDrawer(d.src, d.ins); }
+  else if (d.country) { S.country = d.country; S.hitR = null; go("cty"); }
+  else if (t.id === "moreBtn") { S.more = !S.more; const y = scrollY; render(); scrollTo(0, y); }
+  else if (d.rm) { if (d.rm === "all") S.f = NO_FILTERS(); else S.f[d.rm] = ""; render(); }
+  else if (d.setc) { S.f.c = d.setc; render(); }
+  else if (d.jump) {
+    e.preventDefault();
+    // Report outline: a section name opens its subsections (and closes the others), then goes to the section.
+    // Clicking an open section's name again closes it and leaves the page where it is.
+    if (d.rsec) {
+      if (t.getAttribute("aria-expanded") === "true") { openRailSection(""); return; }
+      openRailSection(d.rsec);
+      railLock = d.rsec;
+      clearTimeout(openRailSection.t);
+      openRailSection.t = setTimeout(() => { railLock = null; }, 1500);
+    }
+    jump(d.jump);
+  }
+  else if (d.cmpg) {
+    // Compare a group's section across the country reports
+    S.cmp.sec = reportSectionFor(GR[+d.cmpg].sec) || "";
+    S.cmp.rep = "";
+    go("cmp");
+  }
+  else if (d.cmpc) { S.cmp.hide = []; S.cmp.rep = ""; go("cmp"); }
+  else if (d.cmpr) { S.cmp.rep = d.cmpr; S.cmp.rhide = []; go("cmp"); }
+  else if (d.dtab) { DR.tab = d.dtab; renderDrawer(); }
+  else if (t.classList.contains("x")) closeDrawer();
+});
+
+$(".scrim").addEventListener("click", closeDrawer);
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($(".drawer").classList.contains("on")) closeDrawer();
+  $("#sres").classList.remove("on");
+});
+
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.f) {
+    S.f[t.dataset.f] = t.value;
+    render();
+    scrollTo(0, 0);
+  }
+});
+
+/* ==========================================================================
+ * Figure viewer: zoom and pan
+ * ========================================================================== */
+const ZV = { s: 1, x: 0, y: 0, pts: new Map(), last: null, dist: 0 };
+
+function zApply() {
+  const img = $("#zimg");
+  if (img) img.style.transform = `translate(${ZV.x}px,${ZV.y}px) scale(${ZV.s})`;
+  const lvl = $("#zlvl");
+  if (lvl) lvl.textContent = Math.round(ZV.s * 100) + "%";
+}
+
+// Zoom to scale s, keeping the point (cx, cy) of the stage still
+function zSet(s, cx, cy) {
+  const st = $("#zstage").getBoundingClientRect();
+  const img = $("#zimg");
+  cx = (cx ?? st.width / 2) - img.offsetLeft;
+  cy = (cy ?? st.height / 2) - img.offsetTop;
+  const ns = Math.min(8, Math.max(1, s));
+  ZV.x = cx - (cx - ZV.x) * ns / ZV.s;
+  ZV.y = cy - (cy - ZV.y) * ns / ZV.s;
+  ZV.s = ns;
+  if (ns === 1) { ZV.x = 0; ZV.y = 0; }
+  zApply();
+}
+
+function zOpen(id, k = 0) {
+  const x = byId(id);
+  const f = x && (x.im || [])[k];
+  if (!f) return;
+  lastFocus = document.activeElement;
+  Object.assign(ZV, { s: 1, x: 0, y: 0, last: null });
+  ZV.pts.clear();
+
+  const t = plainMd(x.t);
+  const title = esc(t.slice(0, 90)) + (t.length > 90 ? "…" : "");
+  document.body.insertAdjacentHTML("beforeend", `
+    <div class="zv" role="dialog" aria-modal="true" aria-label="Figure viewer">
+      <div class="zbar">
+        <span class="zt">${title}</span>
+        <button data-zb="out" aria-label="Zoom out">−</button>
+        <span id="zlvl">100%</span>
+        <button data-zb="in" aria-label="Zoom in">+</button>
+        <button data-zb="fit">Fit</button>
+        <button data-zb="close" aria-label="Close">✕</button>
+      </div>
+      <div class="zstage" id="zstage">
+        <img id="zimg" data-fig="${esc(f)}" ${FIGS[f] ? `src="${FIGS[f]}"` : ""} alt="Figure from the source" draggable="false">
+      </div>
+      <div class="zhelp">Scroll or pinch to zoom, drag to move, double-click to zoom in, Esc to close</div>
+    </div>`);
+
+  const st = $("#zstage");
+  const local = e => { const r = st.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+  st.addEventListener("wheel", e => {
+    e.preventDefault();
+    zSet(ZV.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), ...local(e));
+  }, { passive: false });
+
+  st.addEventListener("dblclick", e => zSet(ZV.s < 3 ? ZV.s * 2 : 1, ...local(e)));
+
+  st.addEventListener("pointerdown", e => {
+    st.setPointerCapture(e.pointerId);
+    ZV.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    ZV.last = { x: e.clientX, y: e.clientY };
+    if (ZV.pts.size === 2) {
+      const [a, b] = [...ZV.pts.values()];
+      ZV.dist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  });
+
+  st.addEventListener("pointermove", e => {
+    if (!ZV.pts.has(e.pointerId)) return;
+    ZV.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two fingers: pinch zoom around their midpoint
+    if (ZV.pts.size === 2) {
+      const [a, b] = [...ZV.pts.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const r = st.getBoundingClientRect();
+      if (ZV.dist) zSet(ZV.s * dist / ZV.dist, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+      ZV.dist = dist;
+      return;
+    }
+
+    // One pointer: drag to pan when zoomed in
+    if (ZV.last && ZV.s > 1) {
+      ZV.x += e.clientX - ZV.last.x;
+      ZV.y += e.clientY - ZV.last.y;
+      zApply();
+    }
+    ZV.last = { x: e.clientX, y: e.clientY };
+  });
+
+  const up = e => { ZV.pts.delete(e.pointerId); ZV.dist = 0; ZV.last = null; };
+  st.addEventListener("pointerup", up);
+  st.addEventListener("pointercancel", up);
+
+  zApply();
+  setTimeout(() => $('.zv [data-zb="close"]').focus(), 30);
+}
+
+function zClose() {
+  const v = $(".zv");
+  if (!v) return;
+  v.remove();
+  if (lastFocus) lastFocus.focus();
+}
+
+document.addEventListener("click", e => {
+  const z = e.target.closest("[data-zoom]");
+  if (z) { zOpen(z.dataset.zoom, +(z.dataset.zk || 0)); return; }
+  const b = e.target.closest("[data-zb]");
+  if (!b) return;
+  const k = b.dataset.zb;
+  if (k === "close") zClose();
+  else if (k === "in") zSet(ZV.s * 1.5);
+  else if (k === "out") zSet(ZV.s / 1.5);
+  else zSet(1);
+});
+
+document.addEventListener("keydown", e => {
+  if (!$(".zv")) return;
+  if (e.key === "Escape") { e.stopImmediatePropagation(); zClose(); }
+  else if (e.key === "+" || e.key === "=") zSet(ZV.s * 1.5);
+  else if (e.key === "-") zSet(ZV.s / 1.5);
+  else if (e.key === "0") zSet(1);
+}, true);
+
+/* ==========================================================================
+ * Search
+ * ========================================================================== */
+// Sources cited in the reports on the Country reports page (hidden reports are not in REPORTS)
+const SEARCH_SRC = new Set();
+onData(() => {
+  SEARCH_SRC.clear();
+  REPORTS.forEach(r => (hasPage("cty") ? r.items || [] : []).forEach(it => (it.b || []).forEach(b => {
+    const add = x => { if (x && x.s != null) SEARCH_SRC.add(String(x.s)); };
+    if (b.src) add(b.src);
+    if (b.e && RINS[+b.e.slice(1)]) (RINS[+b.e.slice(1)].src || []).forEach(add);
+  })));
+});
+const searchInput = $("#q");
+const searchResults = $("#sres");
+
+searchInput.addEventListener("input", () => {
+  const q = searchInput.value.trim().toLowerCase();
+  if (q.length < 2) { searchResults.classList.remove("on"); return; }
+
+  // Search covers what the dashboard shows: groups and insights only with the Insights page shown,
+  // reports only when not hidden, and sources only when shown on a visible page
+  const ins = hasPage("ins");
+  const gs = ins ? GR.filter(g => g.name.toLowerCase().includes(q)).slice(0, 4) : [];
+  const is = ins ? INS.filter(x => x.t.toLowerCase().includes(q)).slice(0, 5) : [];
+  const ss = Object.values(SRC).filter(s => (ins || SEARCH_SRC.has(String(s.n)))
+    && (s.title + " " + s.pub).toLowerCase().includes(q)).slice(0, 3);
+  const rs = [];
+  REPORTS.forEach(r => (hasPage("cty") ? r.items || [] : []).forEach((x, k) => {
+    const all = [x.h, ...x.b.map(b => b.t || "")].join(" ");
+    if (rs.length < 4 && all.toLowerCase().includes(q)) rs.push({ r, x, k });
+  }));
+
+  let h = "";
+  if (gs.length) h += `<h4>Groups</h4>${gs.map(g => `<button data-sg="${g.id}">${esc(g.name)} <span class="muted">(${esc(g.ch)})</span></button>`).join("")}`;
+  if (is.length) h += `<h4>Insights</h4>${is.map(x => `<button data-si="${x.id}">${esc(x.t.slice(0, 120))}${x.t.length > 120 ? "…" : ""}</button>`).join("")}`;
+  if (rs.length) h += `<h4>${esc(pageLabel("cty") || "Reports")}</h4>${rs.map(o => `<button data-sr="${esc(o.r.name)}" data-sk="${o.k}">${esc(plainMd(o.x.h || o.x.t || (o.x.b.find(b => b.l || b.t) || {}).l || (o.x.b.find(b => b.t) || {}).t || "").slice(0, 110))} <span class="muted">(${esc(repName(o.r))})</span></button>`).join("")}`;
+  if (ss.length) h += `<h4>Sources</h4>${ss.map(s => `<button data-ss="${s.n}">${esc(s.title)}</button>`).join("")}`;
+  searchResults.innerHTML = h || `<h4>No matches for “${esc(searchInput.value)}”</h4>`;
+  searchResults.classList.add("on");
+});
+
+searchResults.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  searchResults.classList.remove("on");
+  searchInput.value = "";
+  if (b.dataset.sg) gotoGroup(+b.dataset.sg);
+  if (b.dataset.si) { const x = INS[+b.dataset.si]; gotoGroup(x.g, x.id); }
+  if (b.dataset.ss) { if (PANEL) openDrawer(b.dataset.ss); else if (srcUrl(b.dataset.ss)) window.open(srcUrl(b.dataset.ss), "_blank", "noopener"); }
+  if (b.dataset.sr) {
+    S.country = b.dataset.sr;
+    S.hitR = +b.dataset.sk;
+    go("cty");
+    setTimeout(() => jump("rp" + b.dataset.sk), 30);
+  }
+});
+
+document.addEventListener("click", e => {
+  if (!e.target.closest(".search")) searchResults.classList.remove("on");
+});
+
+/* ==========================================================================
+ * Scroll tracking: progress bar, breadcrumb and side rail highlight
+ * ========================================================================== */
+const SPY_OFFSET = 260;
+
+function spy() {
+  const bar = $("#prog");
+  if (bar) {
+    const H = document.body.scrollHeight - innerHeight;
+    bar.style.width = (H > 0 ? scrollY / H * 100 : 0) + "%";
+  }
+
+  let curSec = null;
+  $$(".secx").forEach(s => { if (s.getBoundingClientRect().top < SPY_OFFSET) curSec = s; });
+  $$(".jump a").forEach(a => a.classList.toggle("on", !!curSec && a.dataset.secn === curSec.dataset.secI));
+
+  // Report outline: scrolling into a section opens its subsections in the side rail.
+  // It happens once per section, so a section closed by hand stays closed while you read it.
+  const rsec = curSec && curSec.classList.contains("rsec") ? curSec.id : null;
+  if (rsec && rsec === railLock) railLock = null;
+  if (rsec && rsec !== railSpy && !railLock) {
+    railSpy = rsec;
+    if ($(`.rout .ro1[data-rsec="${rsec}"]`)) openRailSection(rsec);
+  }
+
+  const marks = $$("[data-crumb]");
+  if (!marks.length) return;
+  let cur = null;
+  marks.forEach(s => { if (s.getBoundingClientRect().top < SPY_OFFSET) cur = s; });
+
+  const crumb = $("#crumb");
+  if (crumb) crumb.textContent = cur ? cur.dataset.crumb : "";
+
+  $$(".rail a").forEach(a => a.classList.remove("on"));
+  if (!cur) return;
+  const ids = [cur.id];
+  const ch = cur.closest(".chap");
+  if (ch) ids.push(ch.id);
+  const sec = cur.closest(".secx");
+  if (sec && sec !== cur) ids.push(sec.id);
+  ids.forEach(id => {
+    const a = $(`.rail a[data-jump="${id}"]`);
+    if (!a) return;
+    a.classList.add("on");
+    if (!a.offsetParent) return;   // a subsection of a closed outline section
+    const rail = a.closest(".rail");
+    if (!rail) return;
+    const ar = a.getBoundingClientRect();
+    const rr = rail.getBoundingClientRect();
+    if (ar.top < rr.top || ar.bottom > rr.bottom) rail.scrollTop += ar.top - rr.top - rr.height / 3;
+  });
+}
+
+addEventListener("scroll", () => requestAnimationFrame(spy), { passive: true });
+
+/* ==========================================================================
+ * Pop-up: a centred box over the page (report abbreviations, Share of voice keywords).
+ * openPop(title, html, sub) shows it; ✕, Esc or a click outside closes it.
+ * Inside it, a [data-copy] button copies the text of the element whose id it names.
+ * ========================================================================== */
+function openPop(title, html, sub) {
+  closePop();
+  lastFocus = document.activeElement;
+  document.body.insertAdjacentHTML("beforeend", `
+    <div class="popwrap" data-popclose="1">
+      <div class="pop" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="poph">
+          <div><h2>${esc(title)}</h2>${sub ? `<p class="muted">${esc(sub)}</p>` : ""}</div>
+          <button class="x" data-popclose="1" aria-label="Close">✕</button>
+        </div>
+        <div class="popb">${html}</div>
+      </div>
+    </div>`);
+  document.body.classList.add("popon");
+  setTimeout(() => { const x = $(".pop .x"); if (x) x.focus(); }, 30);
+}
+
+function closePop() {
+  const w = $(".popwrap");
+  if (!w) return;
+  w.remove();
+  document.body.classList.remove("popon");
+  if (lastFocus) lastFocus.focus();
+}
+
+document.addEventListener("click", e => {
+  const c = e.target.closest("[data-copy]");
+  if (c) {
+    const el = document.getElementById(c.dataset.copy);
+    const done = () => { c.textContent = "Copied"; setTimeout(() => { c.textContent = "Copy"; }, 1500); };
+    if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(done, () => {});
+    return;
+  }
+  // Only a click on the backdrop itself or on ✕ closes, not a click inside the box
+  const x = e.target.closest("[data-popclose]");
+  if (x && (x.classList.contains("x") || e.target === x)) closePop();
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $(".popwrap")) { e.stopImmediatePropagation(); closePop(); }
+}, true);
+
+// Abbreviations pop-up of a report: "ABBR: full form" lines as a two-column list with a filter
+function abbrPop(r) {
+  const rows = (r.abbr || []).map(l => {
+    const i = l.indexOf(":");
+    return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : [l, ""];
+  });
+  openPop("Abbreviations", `
+    <input class="popq" type="search" placeholder="Filter abbreviations" aria-label="Filter abbreviations">
+    <dl class="abbrl">${rows.map(([a, f]) => `<div data-q="${esc((a + " " + f).toLowerCase())}"><dt>${esc(a)}</dt><dd>${esc(f)}</dd></div>`).join("")}</dl>`,
+    `${repName(r)} · ${plural(rows.length, "abbreviation")}`);
+}
+
+document.addEventListener("input", e => {
+  if (!e.target.classList.contains("popq")) return;
+  const q = e.target.value.trim().toLowerCase();
+  $$(".abbrl > div").forEach(d => { d.hidden = !!q && !d.dataset.q.includes(q); });
+});
+</script>
+
+

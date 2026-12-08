@@ -1,0 +1,747 @@
+
+<script>
+/* ==========================================================================
+ * Country reports page: one tab per focus country, then any other report tab.
+ * A report comes from its own sheet tab ("Report - <name>") and keeps the
+ * sheet's order: a numbered outline in the side rail, then sections > subsections
+ * > subthemes > groups, and one bullet per insight with its lines exactly as the report has
+ * them. A focus country with no report tab lists its insights by section instead.
+ * ========================================================================== */
+
+function countryPage() {
+  if (!REPORTS.length) {
+    return `<div class="empty"><h3>No reports yet</h3><p class="muted">Add a report tab to the sheet, or mark a country as focus in the Config tab.</p></div>`;
+  }
+
+  const r = REPORTS.find(x => x.name === S.country) || REPORTS[0];
+  const tabs = `<div class="ctabs seg" role="tablist">
+    ${REPORTS.map(x => `<button role="tab" aria-pressed="${x === r}" data-country="${esc(x.name)}">${esc(repName(x))}</button>`).join("")}
+  </div>`;
+  const title = `<h1 style="font-size:30px;color:var(--navy);margin-bottom:14px">${esc(repName(r))}</h1>`;
+
+  // The country tabs stay at the top of the screen while scrolling
+  if (r.items) return reportView(r, tabs);
+  return `<div class="fbar">${tabs}</div>` + title + sectionView(r.name);
+}
+
+/* ---------- report from its sheet tab ---------- */
+
+// A study period or timeframe with nothing after it is not shown
+const noEmptyPeriod = s => String(s)
+  .replace(/[\s,;]*\(?\s*(?:Study Period|Observation Timeframe|Timeframe)[^:()]{0,30}:\s*(?:\(\s*\)|\))?\s*\.?\s*$/i, "")
+  .replace(/\(\s*(?:Study Period|Observation Timeframe|Timeframe)[^:()]{0,30}:\s*\)/gi, "")
+  .trim();
+
+let CUR_REPORT = null;   // the report being drawn (its abbreviations)
+
+// Quick edit markers (Edit mode) for an insight's lines: Q(block, field, html), field h (insight
+// heading), l (label), t (text), tr / trl (its translation's text / label). See qe in main.html.
+const qeNone = (b, f, html) => html;
+const qeFor = (x, tab) => ED.on && tab ? (b, f, html) => b ? qe({ r: tab, i: x.id, b: x.b.indexOf(b), f }, html) : html : qeNone;
+const qeRen = (what, html) => qe({ ren: what }, html);
+
+function reportView(r, tabs) {
+  const items = r.items.map((x, k) => ({ ...x, k }));
+  const secs = [...new Set(items.map(x => x.sec))];
+  const ids = { sec: s => "rs-" + secs.indexOf(s), ch: x => "rc-" + slug(x.sec + " " + x.ch), sub: x => "rt-" + slug(x.sec + " " + x.ch + " " + x.sub), grp: x => "rg-" + slug(x.sec + " " + x.ch + " " + x.sub + " " + x.grp) };
+
+  const bar = `<div class="fbar">
+    ${tabs}
+    <div class="rbar">
+      <div class="crumb" id="crumb"></div>
+      ${(r.abbr || []).length ? `<button class="btn" data-abbr="${esc(r.name)}">Abbreviations</button>` : ""}
+      ${edBtn({ t: "rows", tab: r.tab, col: "block", val: "Abbreviations", at: "top", title: "Abbreviations", sub: r.name }, "Edit abbreviations")}
+      ${typeof exButton === "function" ? exButton() : ""}
+      <button class="btn rall" aria-pressed="${!!S.allEv}">${S.allEv ? "Hide all evidence" : "Show all evidence"}</button>
+    </div>
+    <div class="prog"><i id="prog"></i></div>
+  </div>`;
+
+  // Numbered outline in the side rail: 1, 1.1, 1.2 ... (sections and subsections only).
+  // Each section is a dropdown: its subsections show only while it is open, one section at a time.
+  const openSec = (S.railOpen || {})[r.name] ?? ids.sec(secs[0]);
+  const hasSubs = new Set(items.filter(x => x.ch).map(x => x.sec));
+  // Global Competitors only: each subsection opens to its companies (subthemes) and each company to
+  // its insights; a subsection with no companies lists its insights. They open on click (see the click handler at the end).
+  const deep = /^global competitors$/i.test(String(r.name || "").trim());
+  const railGrp = S.railGrp || {};
+  let rCh = false;        // a subsection group is open in the rail
+  let rSub = false;       // a company group is open in the rail
+  const shutSub = () => { if (rSub) { rail += `</div></div>`; rSub = false; } };
+  const shutCh = () => { shutSub(); if (rCh) { rail += `</div></div>`; rCh = false; } };
+  const railGroup = (cls, id, n, name) => {
+    const on = !!railGrp[id];
+    return `<div class="rcg ${on ? "open" : ""}"><a href="#" class="${cls}" data-rtog="${id}" aria-expanded="${on}">${n ? `<span class="rn">${esc(n)}</span>` : ""}<span>${mdInline(name)}</span><span class="rchev" aria-hidden="true"></span></a><div class="rkids">`;
+  };
+  let rail = "";
+  let body = "";
+  let lastSec = null;
+  let lastCh = null;
+  let lastSub = null;
+  let lastGrp = null;
+  let si = 0;
+  let ci = 0;
+  let sn = "";            // the section's number as shown ("" when the report shows none)
+  const nums = reportNumbers(r);
+  // A heading's number: in Edit mode a button that opens its number in Customise this page
+  const num = (n, sec, ch) => ED.on && typeof edNumBtn === "function" ? edNumBtn(r, n, sec, ch) : n ? `<span class="rn">${esc(n)}</span>` : "";
+  const crumbOf = (n, name) => (n ? n + " " : "") + name;
+  let open = "";          // closing tag for the insight list in progress
+
+  let rows = [];          // table-like insights waiting to be drawn as one table
+  CUR_REPORT = r;
+  const closeList = () => { body += reportTable(rows) + open; rows = []; open = ""; };
+
+  items.forEach(x => {
+    // What each heading's Rename button (and Quick edit) renames
+    const ren = {
+      sec: { t: "ren", tabs: [r.tab], col: "section", colName: "Section", from: x.sec, title: "Rename section" },
+      ch: { t: "ren", tabs: [r.tab], col: "subsection", colName: "Subsection", from: x.ch, where: { col: "section", val: x.sec, label: "this section" }, title: "Rename subsection" },
+      sub: { t: "ren", tabs: [r.tab], col: "subtheme", colName: "Subtheme", from: x.sub, where: { col: "subsection", val: x.ch, label: "this subsection" }, title: "Rename subtheme" },
+      grp: { t: "ren", tabs: [r.tab], col: "group", colName: "Group", from: x.grp, where: { col: "subsection", val: x.ch, label: "this subsection" }, title: "Rename group" }
+    };
+    if (x.sec !== lastSec) {
+      closeList();
+      if (lastSec !== null) body += `</section>`;
+      si++;
+      ci = 0;
+      sn = nums.sec(si - 1, x.sec);
+      if (deep) shutCh();
+      if (lastSec !== null) rail += `</div></div>`;
+      body += `<section class="secx rsec" id="${ids.sec(x.sec)}" data-sec-i="${si - 1}" data-crumb="${esc(crumbOf(sn, outlineName(x.sec, r.name)))}">
+        <h2>${num(sn, x.sec, "")}${qeRen(ren.sec, mdInline(outlineName(x.sec, "")))}${edBtn(ren.sec, "Rename")}</h2>`;
+      const sid = ids.sec(x.sec);
+      const subs = hasSubs.has(x.sec);
+      rail += `<div class="rog ${sid === openSec ? "open" : ""}">
+        <a href="#" class="ro1" data-jump="${sid}" data-rsec="${sid}"${subs ? ` aria-expanded="${sid === openSec}"` : ""}>${sn ? `<span class="rn">${esc(sn)}</span>` : ""}<span>${mdInline(outlineName(x.sec, r.name))}</span>${subs ? `<span class="rchev" aria-hidden="true"></span>` : ""}</a>
+        <div class="rsub">`;
+      lastSec = x.sec;
+      lastCh = null;
+      lastSub = null;
+      lastGrp = null;
+    }
+
+    if (x.ch !== lastCh) {
+      closeList();
+      if (deep) shutCh();
+      if (x.ch) {
+        ci++;
+        const n = nums.ch(sn, ci - 1, x.sec, x.ch);
+        body += `<div class="chap" id="${ids.ch(x)}" data-crumb="${esc(crumbOf(n, x.ch))}"><h3 class="rch">${num(n, x.sec, x.ch)}${qeRen(ren.ch, mdInline(x.ch))}${edBtn(ren.ch, "Rename")}</h3></div>`;
+        if (deep) { rail += railGroup("ro2", ids.ch(x), n, x.ch); rCh = true; }
+        else rail += `<a href="#" class="ro2" data-jump="${ids.ch(x)}">${n ? `<span class="rn">${esc(n)}</span>` : ""}<span>${mdInline(x.ch)}</span></a>`;
+      }
+      lastCh = x.ch;
+      lastSub = null;
+      lastGrp = null;
+    }
+
+    // Subtheme: a heading like the subsection's, without a number, over the insights under it
+    if ((x.sub || "") !== lastSub) {
+      closeList();
+      if (deep) {
+        shutSub();
+        if (x.sub) { rail += railGroup("ro3", ids.sub(x), "", x.sub); rSub = true; }
+      }
+      if (x.sub) body += `<div class="chap rsubt" id="${ids.sub(x)}"><h3 class="rch">${qeRen(ren.sub, mdInline(x.sub))}${edBtn(ren.sub, "Rename")}</h3></div>`;
+      lastSub = x.sub || "";
+      lastGrp = null;
+    }
+
+    if (x.grp !== lastGrp) {
+      closeList();
+      if (x.grp) body += `<h4 class="rgrp" id="${ids.grp(x)}">${qeRen(ren.grp, mdInline(x.grp))}${edBtn(ren.grp, "Rename")}</h4>`;
+      lastGrp = x.grp;
+    }
+
+    // Global Competitors: the insight's heading in the rail, under its company or subsection
+    if (deep && x.h) rail += `<a href="#" class="ro4" data-jump="rp${x.k}"><span>${mdInline(x.h)}</span></a>`;
+
+    if (isTableRow(x)) {
+      if (open) { body += open; open = ""; }
+      rows.push(x);
+      return;
+    }
+    if (rows.length) { body += reportTable(rows); rows = []; }
+    if (!open) { body += `<ul class="rlist">`; open = `</ul>`; }
+    body += reportItem(x, r);
+  });
+  closeList();
+  body += `</section>`;
+  if (deep) shutCh();
+  if (lastSec !== null) rail += `</div></div>`;
+
+  // Compare: countries for a country report, the report's sections (companies) side by side for any other report
+  const acts = hasPage("cmp")
+    ? `<div class="racts">
+        ${r.country
+          ? `<button class="btn" data-cmpc="${esc(r.name)}">Compare countries</button>`
+          : `<button class="btn" data-cmpr="${esc(r.name)}">Compare side by side</button>`}
+      </div>`
+    : "";
+
+  return `${bar}
+    <div class="cols">
+      <nav class="rail rout" aria-label="Table of contents"><h5>Table of contents</h5>${rail}${acts}</nav>
+      <div class="rdoc">
+        ${(r.summary || []).length ? `<div class="keyebrow">${esc(wording("summaryLabel"))}</div>` : ""}
+        <h1 class="rtitle">${esc(repName(r))}${edBtn({ t: "rows", tab: r.tab, col: "block", val: "Summary", at: "top", title: "Executive summary" }, (r.summary || []).length ? "Edit summary" : "Add a summary")}${ED.on && typeof edNumbering === "function" ? edNumbering(nums) : ""}</h1>
+        ${(r.summary || []).length ? `<ul class="rsum">${r.summary.map((p, s) => `<li>${p.l ? `<b class="rlead">${qe({ r: r.tab, s, f: "l" }, mdInline(p.l))}:</b> ` : ""}${qe({ r: r.tab, s, f: "t" }, txt(p.t))}</li>`).join("")}</ul>` : ""}
+        ${body}
+      </div>
+    </div>`;
+}
+
+// Section name for the outline: without the report's own country name at the end
+// (when a country is given), and with words the report writes in capitals in normal case (words of two to
+// four capitals, such as SOV or HCP, stay as abbreviations)
+function outlineName(sec, country) {
+  const escRe = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const c = escRe(country);
+  const sep = "[\\s:;,\u2013\u2014-]";
+  const s = !country ? sec : sec
+    .replace(new RegExp(sep + "*\\(\\s*" + c + "(\\s+(specific|breakdown))?\\s*\\)\\s*$", "i"), "")   // "... (Guatemala breakdown)"
+    .replace(new RegExp(sep + "+" + c + "\\s*$", "i"), "")                                       // "...: Costa Rica"
+    .trim() || sec;
+  const small = /^(a|an|and|as|at|by|for|from|in|of|on|or|the|to|vs\.?|with)$/i;
+  return s.replace(/[A-Za-z][A-Za-z.'’-]*/g, (w, at) => {
+    if (w !== w.toUpperCase()) return w;              // already in normal case
+    const l = w.toLowerCase();
+    if (at > 0 && small.test(l)) return l;
+    if (/^[A-Z]{2,4}$/.test(w)) return w;             // abbreviation such as SOV or HCP
+    return l[0].toUpperCase() + l.slice(1);
+  });
+}
+
+// Labels that only say what kind of line it is; the line shows without them
+const GENERIC_LABEL = /^(finding|insight|key insight|key finding)s?$/i;
+const CITE_LABEL = /citation|reference/i;
+
+// One insight: the insight as a bullet with its lines nested by Level (sub-bullets, cohort,
+// tables and figures with their titles and details), then its abbreviations and source markers.
+// Its verbatims, translations, evidence figures and sources open under it.
+function reportItem(x, r) {
+  const { main, ev, pills } = reportParts(x);
+  const Q = qeFor(x, (r || x).tab);
+  const h = reportMain(x, main, Q);
+  const ab = insightAbbr(x, r);
+  const evh = ev.length ? reportEvidence(ev, Q) : "";
+  const open = S.allEv || S.hitR === x.k;
+  return `<li id="rp${x.k}" class="ri ${isIntro(x) ? "rintro" : ""} ${open ? "open" : ""} ${S.hitR === x.k ? "hit" : ""}"
+      data-ri="${x.k}" tabindex="0" aria-expanded="${open}">
+    ${ED.on ? `<div class="edfab">${edBtn({ t: "ins", tab: (r || x).tab, id: x.id, title: "Edit insight" }, "Edit insight")}${edMenu("More for this insight", edBtn({ t: "add", tab: (r || x).tab, after: x.id, title: "New insight" }, "Add an insight below", "edmi") + (r ? edInsightTools(r.tab, x.id) : ""))}</div>` : ""}
+    <div class="rmain">${h}</div>
+    ${ab}
+    ${pills.length ? `<div class="rpills">${pills.map(p => reportPill(p.s)).join("")}</div>` : ""}
+    ${evh ? `<div class="rev">${evh}</div>` : ""}
+  </li>`;
+}
+
+// An insight that is only text lines (no insight line, sources or evidence) is an intro
+// paragraph: shown without a bullet
+const isIntro = x => x.b.length > 0 && x.b.every(b => b.k === "text");
+
+// An insight's lines split the way the page shows them: main (the insight itself), ev (its
+// evidence) and pills (its sources, once each, in the order they are cited). The PDF export uses it too.
+function reportParts(x) {
+  const main = [];
+  const ev = [];
+  const pills = [];
+  const leveled = x.b.some(b => b.lv != null);
+  let inEvidence = false;   // without Level: from the first verbatim or source on, text lines are evidence
+  let lastKind = "";        // where the last table or figure went, for the figure details after it
+
+  const addPill = s => {
+    const key = s.s != null ? "n" + s.s : s.sl || s.sn || s.st;
+    if (key && !pills.some(p => p.key === key)) pills.push({ key, s });
+  };
+
+  x.b.forEach(b => {
+    if (b.k === "image") {
+      byId(b.e).src.forEach(addPill);
+      main.push(b);
+      lastKind = "main";
+    } else if (b.k === "vimage") {
+      byId(b.e).src.forEach(addPill);
+      ev.push(b);
+      lastKind = "ev";
+    } else if (b.k === "vhead" || b.k === "vtable") {
+      if (b.src) addPill(b.src);
+      ev.push(b);
+      lastKind = "ev";
+    } else if (b.k === "abbr") {
+      // shown in the insight's abbreviations line
+    } else if (b.k === "fdetail") {
+      (lastKind === "ev" ? ev : main).push(b);
+    } else if (b.k === "insight" || b.k === "point" || b.k === "cohort" || b.k === "table") {
+      main.push(b);
+      lastKind = "main";
+    } else if (b.k === "verbatim" || b.k === "source") {
+      inEvidence = true;
+      ev.push(b);
+      (b.k === "source" ? [b.src] : byId(b.e).src).forEach(addPill);
+    } else if (b.t || (leveled && b.l)) {
+      // Text and notes: citations, and (without Level) anything after the evidence starts, belong to the evidence.
+      // With Level, a label alone is a small heading over the lines under it
+      (CITE_LABEL.test(b.l) || (!leveled && inEvidence) ? ev : main).push(b);
+      lastKind = "main";
+    }
+  });
+
+  return { main, ev, pills };
+}
+
+// The insight's main lines as nested lists. A Point is a bullet at its Level; any other line
+// at a Level sits in that list without a bullet, lined up with the bullets' text.
+// Without Level: the insight is level 0, points level 1, everything else level 0.
+function reportMain(x, main, Q = qeNone) {
+  TBL_HL = tableHighlight(x);
+  const lead = (l, b) => l && !GENERIC_LABEL.test(l) ? `<b class="rlead">${Q(b, "l", mdInline(l))}:</b> ` : "";
+  const depth = [];        // depth[i]: the list at level i+1 has an open <li>
+  let h = "";
+  let headUsed = false;
+  let fig = null;          // the table or figure whose details are still coming
+
+  const down = d => {      // close lists deeper than d
+    while (depth.length > d) { h += (depth.pop() ? "</li>" : "") + "</ul>"; }
+  };
+  const at = d => {        // make the list at level d the current one, with no open item
+    down(d);
+    while (depth.length < d) {
+      if (depth.length && !depth[depth.length - 1]) { h += `<li class="rnb">`; depth[depth.length - 1] = true; }
+      h += `<ul class="rpts lv${depth.length + 1}">`;
+      depth.push(false);
+    }
+    if (d && depth[d - 1]) { h += "</li>"; depth[d - 1] = false; }
+  };
+  const block = (d, html) => {
+    if (!d) { down(0); h += html; return; }
+    at(d);
+    h += `<li class="rnb">${html}</li>`;
+  };
+  const flushFig = () => {
+    if (!fig) return;
+    const f = fig;
+    fig = null;
+    block(f.d, figureBox(f, Q));
+  };
+  let coh = null;          // a cohort line with only a label, and the deeper cohort lines under it
+  const flushCoh = () => {
+    if (!coh) return;
+    const c = coh;
+    coh = null;
+    block(c.d, `<div class="rco"><span>${Q(c.b, "l", mdInline(c.l))}:</span>${c.items.length
+      ? `<ul>${c.items.map(b => `<li>${b.l ? `<b>${Q(b, "l", mdInline(b.l))}:</b> ` : ""}${Q(b, "t", mdInline(noEmptyPeriod(b.t)))}</li>`).join("")}</ul>` : ""}</div>`);
+  };
+
+  main.forEach(b => {
+    const d = b.lv != null ? b.lv : b.k === "point" ? 1 : 0;
+    if (b.k === "fdetail" && fig) { fig.details.push(b); return; }
+    if (b.k === "cohort" && coh && d > coh.d) { coh.items.push(b); return; }
+    flushFig();
+    flushCoh();
+
+    if (b.k === "point") {
+      at(Math.max(1, d));
+      h += `<li>${b.t ? lead(b.l, b) + Q(b, "t", txt(noEmptyPeriod(b.t))) : b.l ? `<b class="rlead">${Q(b, "l", mdInline(b.l))}${/:$/.test(b.l) ? "" : ":"}</b>` : ""}`;
+      depth[depth.length - 1] = true;
+    } else if (b.k === "insight") {
+      let line = "";
+      if (x.h && !headUsed) {
+        headUsed = true;
+        line = GENERIC_LABEL.test(b.l) || !b.l
+          ? `<b class="rlead">${Q(b, "h", mdInline(x.h))}${b.t ? ":" : ""}</b> `
+          : `<b class="rlead">${Q(b, "h", mdInline(x.h))}</b><br>${lead(b.l, b)}`;
+      } else {
+        line = lead(b.l, b);
+      }
+      if (!b.t) line = line.replace(/:<\/b> $/, "</b> ");
+      block(d, `<div class="rit">${line}${Q(b, "t", txt(noEmptyPeriod(b.t)))}</div>`);
+    } else if (b.k === "cohort") {
+      const t = noEmptyPeriod(b.t);
+      if (t) block(d, `<p class="rco">${b.l ? `<span>${Q(b, "l", mdInline(b.l))}:</span> ` : ""}${Q(b, "t", mdInline(t))}</p>`);
+      else if (b.l) coh = { d, l: b.l, items: [], b };
+    } else if (b.k === "table" || b.k === "image") {
+      fig = { d, kind: b.k, l: b.l, t: b.t, e: b.e, details: [], b };
+    } else if (b.k === "note") {
+      block(d, `<p class="rnoteln">${b.l ? `<span>${Q(b, "l", mdInline(b.l))}:</span> ` : ""}${Q(b, "t", txt(b.t))}</p>`);
+    } else if (/\n\s*\||\|\|/.test(b.t)) {
+      block(d, `<div class="rtx rtab">${b.l ? `<b class="rlead">${Q(b, "l", mdInline(b.l))}</b>` : ""}${Q(b, "t", mdHtml(b.t, "vtext"))}</div>`);
+    } else {
+      block(d, `<div class="rtx">${lead(b.l, b)}${Q(b, "t", txt(b.t))}</div>`);
+    }
+  });
+  flushFig();
+  flushCoh();
+  down(0);
+  if (x.h && !headUsed) h = `<div class="rit"><b class="rlead">${Q(x.b[0], "h", mdInline(x.h))}</b></div>` + h;
+  return h;
+}
+
+// Config "Highlight products in report tables": in an insight of one of those subsections, its tables
+// (and verbatim tables) highlight the cells of the named column that name a product
+let TBL_HL = null;
+function tableHighlight(x) {
+  const h = CFG.tableHighlight;
+  if (!h || !h.column || !h.subsections.length || !h.subsections.some(s => s.toLowerCase() === String(x.ch || "").toLowerCase())) return null;
+  const words = (CFG.products || []).flatMap(p => p.words || [p.name]).filter(Boolean);
+  return words.length ? { column: h.column, words } : null;
+}
+
+// A table or figure: its title on top, then the table or image, then its details
+// (axes, legend) as a short list. Used in the insight and in the evidence.
+function figureBox(f, Q = qeNone) {
+  let body = "";
+  if (f.kind === "table" && f.tr) {
+    // A verbatim table and its translation: the original shows first, "Show translation" swaps them
+    body = `<div class="rfxt rfo">${Q(f.b, "t", mdHtml(f.t, "vtext", { hl: TBL_HL }))}</div><div class="rfxt rft" hidden>${Q(f.b, "tr", mdHtml(f.tr.t, "vtext", { hl: TBL_HL }))}</div>`;
+  } else if (f.kind === "table") body = `<div class="rfxt">${Q(f.b, "t", mdHtml(f.t, "vtext", { hl: TBL_HL }))}</div>`;
+  else {
+    const e = byId(f.e);
+    body = e && e.im.length ? `<div class="rfigs">${figures(e)}</div>` : `<p class="muted">The figure could not be loaded.</p>`;
+  }
+  const det = f.details.length
+    ? `<dl class="rfxd">${f.details.map(b => `<div>${b.l ? `<dt>${Q(b, "l", mdInline(b.l.replace(/:$/, "")))}</dt>` : ""}<dd>${Q(b, "t", txt(b.t))}</dd></div>`).join("")}</dl>`
+    : "";
+  return `<figure class="rfx">
+      <figcaption><span class="rfk">${f.kind === "table" ? "Table" : "Figure"}</span>${f.l ? `<span class="rftl${f.tr && f.tr.l ? " rfo" : ""}">${Q(f.b, "l", mdInline(f.l))}</span>` : ""}${f.tr && f.tr.l ? `<span class="rftl rft" hidden>${Q(f.b, "trl", mdInline(f.tr.l))}</span>` : ""}${f.tr ? `<button class="lnk rfxtr" aria-expanded="false">Show translation</button>` : ""}</figcaption>
+      ${body}
+      ${det}
+    </figure>`;
+}
+
+// The report's abbreviations used in this insight: each "ABBR: full form" line of the report's
+// Abbreviations row whose ABBR appears in the insight's text as a whole word, with the same capitals
+const ABBR_RE = {};
+function insightAbbr(x, r) {
+  // the insight's own Abbreviation lines first, then the report's list
+  const own = x.b.filter(b => b.k === "abbr" && b.l).map(b => b.l + ": " + (b.t || ""));
+  const list = own.concat((r && r.abbr) || []);
+  if (!list.length) return "";
+  const parts = [x.h];
+  x.b.forEach(b => {
+    if (b.k === "abbr") return;
+    parts.push(b.l, b.t);
+    if (b.e) { const e = byId(b.e); if (e) parts.push(e.v); }
+    if (b.tr) parts.push(b.tr.t);
+  });
+  const text = parts.filter(Boolean).join(" \n ");
+  const used = [];
+  list.forEach(line => {
+    const i = line.indexOf(":");
+    if (i < 1) return;
+    const key = line.slice(0, i).trim();
+    // A one-letter unit such as M (million) counts only right after an amount of money, as in $51M
+    const before = /^[A-Z]$/.test(key) ? "(?<=[$€£]\\d[\\d.,]*)" : "(?<![A-Za-z0-9])";
+    const re = ABBR_RE[key] || (ABBR_RE[key] = new RegExp(before + key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![A-Za-z0-9])"));
+    if (own.indexOf(line) < 0 && !re.test(text)) return;
+    if (!used.some(u => u[0] === key)) used.push([key, line.slice(i + 1).trim()]);
+  });
+  if (!used.length) return "";
+  return `<p class="rabbr"><span>Abbreviations:</span> ${used.map(([k, f]) => `<b>${mdInline(k)}</b> ${mdInline(f)}`).join("; ")}</p>`;
+}
+
+// An insight that is only a name, labelled points and sources (for example one row of a
+// pipeline table split into cards) is drawn as a row of a table with its neighbours
+function isTableRow(x) {
+  return x.b.every(b => b.lv == null) && x.b.some(b => b.k === "point") &&
+    x.b.every(b => (b.k === "insight" && !b.t) || (b.k === "point" && b.l) || b.k === "source");
+}
+
+// A run of table-like insights as one table: the name, one column per point label that at
+// least half the rows have (in the order they first appear), then the source markers.
+// Rarer points (for example an abbreviation one row explains) show under the row's name.
+function reportTable(xs) {
+  if (!xs.length) return "";
+  if (xs.length === 1) return `<ul class="rlist">${reportItem(xs[0], CUR_REPORT)}</ul>`;
+  const count = {};
+  xs.forEach(x => new Set(x.b.filter(b => b.k === "point").map(b => b.l)).forEach(l => { count[l] = (count[l] || 0) + 1; }));
+  const cols = Object.keys(count).filter(l => count[l] * 2 >= xs.length);
+  const order = [];
+  xs.forEach(x => x.b.forEach(b => { if (b.k === "point" && cols.includes(b.l) && !order.includes(b.l)) order.push(b.l); }));
+  cols.splice(0, cols.length, ...order);
+  const head = (xs.find(x => x.b.some(b => b.k === "insight" && b.l)) || { b: [] }).b.find(b => b.k === "insight" && b.l);
+  const row = x => {
+    const pills = [];
+    x.b.forEach(b => {
+      if (b.k !== "source") return;
+      const key = b.src.s != null ? "n" + b.src.s : b.src.sl || b.src.sn || b.src.st;
+      if (key && !pills.some(p => p.key === key)) pills.push({ key, s: b.src });
+    });
+    const Q = qeFor(x, CUR_REPORT && CUR_REPORT.tab);
+    const cell = l => x.b.filter(b => b.k === "point" && b.l === l).map(b => Q(b, "t", txt(noEmptyPeriod(b.t)))).join("<br>");
+    return `<tr id="rp${x.k}" class="${S.hitR === x.k ? "hit" : ""}">
+      <th scope="row">${Q(x.b[0], "h", mdInline(x.h))}${ED.on ? `<span class="edrow">${edBtn({ t: "ins", tab: CUR_REPORT.tab, id: x.id, title: "Edit insight" }, "Edit")}${edBtn({ t: "add", tab: CUR_REPORT.tab, after: x.id, title: "New insight" }, "Add below")}</span>` : ""}${x.b.filter(b => b.k === "point" && !cols.includes(b.l))
+        .map(b => `<span class="rtnote"><b>${Q(b, "l", mdInline(b.l))}:</b> ${Q(b, "t", txt(noEmptyPeriod(b.t)))}</span>`).join("")}</th>
+      ${cols.map(l => `<td>${cell(l)}</td>`).join("")}
+      <td class="rtsrc">${pills.map(p => reportPill(p.s)).join("")}</td>
+    </tr>`;
+  };
+  return `<div class="rtblw"><table class="rtbl">
+    <thead><tr><th>${head ? mdInline(head.l) : ""}</th>${cols.map(l => `<th>${mdInline(l)}</th>`).join("")}<th>Sources</th></tr></thead>
+    <tbody>${xs.map(row).join("")}</tbody>
+  </table></div>`;
+}
+
+// Source marker under an insight: opens the source panel when the source is in the
+// Sources tab, else the original link. A source with no number shows its title.
+function reportPill(s) {
+  const label = s.sn ? "Source " + s.sn + (s.st ? ": " + s.st : "") : (s.st || "Source");
+  const text = s.sn || (label.length > 40 ? label.slice(0, 38) + "…" : label);
+  const cls = `rpill ${s.sn ? "" : "wide"}`;
+  if (s.s != null && SRC[s.s]) {
+    if (!PANEL) return srcLink(s.s, cls, esc(text), ` title="${esc(label)}" aria-label="${esc(label)}"`);
+    return `<button class="${cls}" data-src="${s.s}" title="${esc(label)}" aria-label="${esc(label)}">${esc(text)}</button>`;
+  }
+  if (s.sl) {
+    return `<a class="${cls}" href="${esc(s.sl)}" target="_blank" rel="noopener" title="${esc(label)}" aria-label="${esc(label)}">${esc(text)}</a>`;
+  }
+  return `<span class="${cls}" title="${esc(label)}">${esc(text)}</span>`;
+}
+
+// Evidence under an insight: one card per source, holding its verbatims in report order
+function reportEvidence(ev, Q = qeNone) {
+  const cards = [];
+  const notes = [];
+  const keyOf = s => s ? (s.s != null ? "n" + s.s : s.sl || s.sn || s.st || "") : "";
+  let last = null;
+
+  const cardFor = s => {
+    const key = keyOf(s);
+    // One card per source: a verbatim joins the card its source already has
+    let c = cards.find(x => x.key === key) || null;
+    if (!c) { c = { key, s, parts: [] }; cards.push(c); }
+    last = c;
+    return c;
+  };
+
+  let lastFig = null;
+  ev.forEach(b => {
+    if (b.k === "vimage") {
+      // A figure that is part of the evidence: in its source's card, else the card before it
+      const e = byId(b.e);
+      const c = e.src.length ? cardFor(e.src[0]) : last || cardFor(null);
+      lastFig = { kind: "image", l: b.l, e: b.e, details: [], b };
+      c.parts.push({ fig: lastFig });
+      return;
+    }
+    if (b.k === "vtable") {
+      // A table that is part of the evidence: in its source's card, else the card before it
+      const c = b.src ? cardFor(b.src) : last || cardFor(null);
+      lastFig = { kind: "table", l: b.l, t: b.t, tr: b.tr, details: [], b };
+      c.parts.push({ fig: lastFig });
+      return;
+    }
+    if (b.k === "fdetail") {
+      if (lastFig) lastFig.details.push(b);
+      else notes.push(b);
+      return;
+    }
+    lastFig = null;
+    if (b.k === "vhead") {
+      // A heading over the verbatims after it, in their source's card
+      (b.src ? cardFor(b.src) : last || cardFor(null)).parts.push({ head: b.t || b.l, b, f: b.t ? "t" : "l" });
+      return;
+    }
+    if (b.k === "verbatim") {
+      const e = byId(b.e);
+      cardFor(e.src[0]).parts.push({ l: b.l, e, tr: b.tr, b });
+    } else if (b.k === "source") {
+      // A source already shown with its verbatim needs no card of its own
+      if (!cards.some(c => c.key === keyOf(b.src))) cards.push({ key: keyOf(b.src), s: b.src, parts: [] });
+      last = null;
+    } else if (CITE_LABEL.test(b.l) && !last) {
+      notes.push(b);
+    } else if (last) {
+      last.parts.push({ l: b.l, t: b.t, b });
+    } else {
+      notes.push(b);
+    }
+  });
+
+  // b: a block, or a part of a card ({ l, t, b })
+  const note = b => {
+    const k = b.b || b;
+    return /\n\s*\||\|\|/.test(b.t)
+      ? `<div class="rnote">${b.l ? `<span class="lab">${Q(k, "l", mdInline(b.l))}</span>` : ""}${Q(k, "t", mdHtml(b.t, "vtext"))}</div>`
+      : `<p class="rnote">${b.l ? `<span>${Q(k, "l", mdInline(b.l))}:</span> ` : ""}${Q(k, "t", txt(b.t))}</p>`;
+  };
+
+  // A source cited with no verbatim keeps its number bubble but gets no empty card
+  return notes.map(note).join("") + cards.filter(c => c.parts.length).map(c => evidenceCard(c, note, Q)).join("");
+}
+
+function evidenceCard(c, note, Q = qeNone) {
+  const s = c.s || { s: null, sn: "", st: "", sl: "" };
+  const meta = s.s != null ? SRC[s.s] : null;
+  const title = (meta && meta.title) || s.st || "Source";
+  const sub = meta ? [CFG.showSourceType === false ? "" : meta.type, meta.year].filter(Boolean).join(" · ") : "";
+  const link = s.sl || (meta && meta.open) || "";
+
+  const lab = (l, b, f = "l") => l ? `<span class="lab">${Q(b, f, mdInline(l))}</span>` : "";
+  // Verbatims in a row with the same label and no translation: one label over a bulleted list
+  const plain = p => p && p.e && !p.tr && p.e.v;
+  const groups = [];
+  c.parts.forEach(p => {
+    const g = groups[groups.length - 1];
+    if (plain(p) && g && g.run && g.run[0].l === p.l) g.run.push(p);
+    else groups.push(plain(p) ? { run: [p] } : p);
+  });
+
+  const parts = groups.map(p => {
+    if (p.run) {
+      if (p.run.length === 1) return `<div class="rq"><div class="rqt">${lab(p.run[0].l, p.run[0].b)}${Q(p.run[0].b, "t", markdownBody(p.run[0].e.v))}</div></div>`;
+      return `<div class="rq"><div class="rqt">${lab(p.run[0].l, p.run[0].b)}<ul class="rvl">${p.run.map(x => `<li>${Q(x.b, "t", markdownBody(x.e.v))}</li>`).join("")}</ul></div></div>`;
+    }
+    if (p.fig) return figureBox(p.fig, Q);
+    if (p.head) return `<p class="rvh">${Q(p.b, p.f, mdInline(p.head))}</p>`;
+    if (!p.e) return note(p);
+    const orig = p.e.v ? Q(p.b, "t", markdownBody(p.e.v)) : "";
+    // A translation's label is its own line's (Translated when it has none)
+    const trLab = p.tr && (p.tr.l ? lab(p.tr.l, p.b, "trl") : lab("Translated"));
+    if (p.tr) {
+      // The original wording shows first; "Show translation" swaps in the translation
+      if (!orig) return `<div class="rq"><div class="rqt">${trLab}${Q(p.b, "tr", markdownBody(p.tr.t))}</div></div>`;
+      return `<div class="rq">
+          <button class="lnk rorig" aria-expanded="false">Show translation</button>
+          <div class="rqo">${lab(p.l, p.b)}${orig}</div>
+          <div class="rqt" hidden>${trLab}${Q(p.b, "tr", markdownBody(p.tr.t))}</div>
+        </div>`;
+    }
+    return orig ? `<div class="rq"><div class="rqt">${lab(p.l, p.b)}${orig}</div></div>` : "";
+  }).join("");
+
+  // Evidence with no source (its links are in the evidence itself): no source header
+  if (!c.s) return `<div class="rcardx">${parts ? `<div class="rcbody">${parts}</div>` : ""}</div>`;
+  return `<div class="rcardx">
+      <div class="rch2">
+        ${s.sn ? `<span class="rnum">${esc(s.sn)}</span>` : ""}
+        <div class="rct">
+          <b>${mdInline(title)}</b>
+          ${sub ? `<span>${mdInline(sub)}</span>` : ""}
+        </div>
+        <div class="rcb">
+          ${link ? `<a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">Open source ↗</a>` : ""}
+          ${meta && PANEL ? `<button class="btn sm" data-src="${s.s}">Source details</button>` : ""}
+        </div>
+      </div>
+      ${parts ? `<div class="rcbody">${parts}</div>` : ""}
+    </div>`;
+}
+
+// Abbreviations button: the report's abbreviations in a pop-up
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-abbr]");
+  if (!b) return;
+  const r = REPORTS.find(x => x.name === b.dataset.abbr);
+  if (r) abbrPop(r);
+});
+
+// Report clicks: an insight opens or closes its evidence; "Show original" swaps the
+// translation for the original; "Show all evidence" opens every insight.
+document.addEventListener("click", e => {
+  const all = e.target.closest(".rall");
+  if (all) {
+    S.allEv = !S.allEv;
+    all.setAttribute("aria-pressed", S.allEv);
+    all.textContent = S.allEv ? "Hide all evidence" : "Show all evidence";
+    $$(".ri").forEach(li => { if (li.querySelector(".rev")) toggleItem(li, S.allEv); });
+    return;
+  }
+
+  const ft = e.target.closest(".rfxtr");
+  if (ft) {
+    const f = ft.closest(".rfx");
+    const on = ft.getAttribute("aria-expanded") === "true";
+    // The table and its title switch together
+    $$(".rfo", f).forEach(x => { x.hidden = !on; });
+    $$(".rft", f).forEach(x => { x.hidden = on; });
+    ft.setAttribute("aria-expanded", !on);
+    ft.textContent = on ? "Show translation" : "Show original";
+    return;
+  }
+
+  const o = e.target.closest(".rorig");
+  if (o) {
+    const q = o.closest(".rq");
+    const on = o.getAttribute("aria-expanded") === "true";
+    $(".rqo", q).hidden = !on;
+    $(".rqt", q).hidden = on;
+    o.setAttribute("aria-expanded", !on);
+    o.textContent = on ? "Show translation" : "Show original";
+    return;
+  }
+
+  const li = e.target.closest(".ri");
+  if (!li || e.target.closest("a,button,.rev,.figbtn")) return;
+  if (getSelection && String(getSelection()).length) return;   // selecting text, not a click
+  toggleItem(li);
+});
+
+document.addEventListener("keydown", e => {
+  const li = e.target.closest && e.target.closest(".ri");
+  if (li && e.target === li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleItem(li); }
+});
+
+function toggleItem(li, on) {
+  if (!li.querySelector(".rev")) return;
+  const v = on ?? !li.classList.contains("open");
+  li.classList.toggle("open", v);
+  li.setAttribute("aria-expanded", v);
+}
+
+/* ---------- no report tab: the country's insights by section ---------- */
+function sectionView(c) {
+  let rail = "";
+  let body = "";
+
+  SECS.forEach((sec, i) => {
+    const id = "r" + i;
+    const items = INS.filter(x => x.sec === sec && x.c === c);
+    rail += `<a href="#" data-jump="${id}">${esc(SHORT[sec])}</a>`;
+
+    body += `<section id="${id}" data-crumb="${esc(c + " › " + SHORT[sec])}">
+      <h2>${i + 1}. ${esc(sec)}</h2>`;
+
+    if (!items.length) {
+      body += `<div class="gap">No sourced ${esc(c)} evidence for this section yet.</div>`;
+    } else {
+      // Insights grouped by their group, in published order
+      const byGroup = {};
+      items.forEach(x => (byGroup[x.g] = byGroup[x.g] || []).push(x));
+      Object.entries(byGroup).forEach(([g, xs]) => {
+        body += `<h3>${esc(GR[g].name)}</h3>
+          <ul>${xs.map(x => `<li>${txt(x.t)} <button class="srcbtn" data-src="${x.s}" data-ins="${x.id}">Evidence</button></li>`).join("")}</ul>`;
+      });
+    }
+
+    body += `</section>`;
+  });
+
+  return `<div class="cols">
+      <nav class="rail" aria-label="Report sections">
+        ${rail}
+        <div style="margin-top:18px;display:grid;gap:8px">
+          ${hasPage("cmp") ? `<button class="btn" data-cmpc="${esc(c)}">Compare countries</button>` : ""}
+          <button class="btn" onclick="window.print()">Export as PDF</button>
+        </div>
+      </nav>
+      <div class="rep">${body}</div>
+    </div>`;
+}
+
+// Global Competitors outline: a subsection or company name opens its list in the side rail and goes
+// to it; clicking an open one again closes it and leaves the page where it is.
+document.addEventListener("click", e => {
+  const a = e.target.closest(".rout a[data-rtog]");
+  if (!a) return;
+  e.preventDefault();
+  const id = a.dataset.rtog;
+  const on = !a.parentElement.classList.contains("open");
+  a.parentElement.classList.toggle("open", on);
+  a.setAttribute("aria-expanded", on);
+  (S.railGrp = S.railGrp || {})[id] = on;
+  if (on) jump(id);
+});
+</script>
+
