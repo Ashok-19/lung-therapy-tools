@@ -1973,6 +1973,7 @@ function edOpen(w, side) {
   if (w.t === "settings") return edSettingsList();
   if (w.t === "mv") return edMoveInsight(w);
   if (w.t === "delins") return edDeleteInsight(w);
+  if (w.t === "addsrc") return edAddSource(w);
   let sel;
   let starter = null;
   if (w.t === "ins") sel = { tab: w.tab, col: "insight id", val: w.id };
@@ -2023,6 +2024,7 @@ function edStart(sel, got, w, newId) {
   EDT.pasteMsg = "";
   EDT.pasteOpen = !!newId;
   EDT.sent = null;
+  if (EDT.kind === "doc") edSrcLoad();
 
   if (newId) {
     // A new insight starts with one Insight line, under the same section, subsection, subtheme and group
@@ -2390,6 +2392,10 @@ function edField(r, i, j, bare) {
     return `<div class="edf">${label}<input data-j="${j}" value="${esc(v)}" placeholder="Drive link of the figure">
       <div class="edup"><button class="edic" data-upload="${j}">Upload an image…</button><span class="muted">PNG or JPG, saved to Drive</span></div></div>`;
   }
+  if (key === "source number" && EDT.kind === "doc" && edSrcTabName()) {
+    return `<div class="edf">${label}<input data-j="${j}" value="${esc(v)}" ${edListAttr(j)}>
+      <small class="edsrchint" data-i="${i}" data-j="${j}">${edSrcHint(r, j)}</small></div>`;
+  }
   return `<label class="edf">${label}<input data-j="${j}" value="${esc(v)}" ${id} ${edListAttr(j)}></label>`;
 }
 
@@ -2734,7 +2740,10 @@ function edWire() {
       EDT.dirty = true;
     }
     // A source number fills in that source's title and link from the Sources tab
-    if (line && t.dataset.j != null && EDT.keys[+t.dataset.j] === "source number" && edSourceFill(EDT.rows[+line.dataset.i])) edDraw();
+    if (line && t.dataset.j != null && EDT.keys[+t.dataset.j] === "source number") {
+      if (edSourceFill(EDT.rows[+line.dataset.i])) edDraw();
+      else edSrcHints();
+    }
   });
   // Toolbar buttons keep the cursor in the text
   body.addEventListener("mousedown", e => { if (e.target.closest(".rtebar button")) e.preventDefault(); });
@@ -3011,9 +3020,10 @@ function edSettingsList() {
 function edSourceFill(r) {
   const nj = edCol("source number"), tj = edCol("source title"), lj = edCol("source link"), bj = edCol("block"), labj = edCol("label");
   const n = String(r.v[nj] || "").trim();
-  const s = SRC[n];
+  const s = edSrcFind(n);
   if (!s) return false;
-  const known = (v, k) => !String(v || "").trim() || Object.values(SRC).some(x => x[k] && x[k] === v);
+  const all = Object.values(SRC).concat(Object.values(edSrcMap() || {}));
+  const known = (v, k) => !String(v || "").trim() || all.some(x => x[k] && x[k] === v);
   let changed = false;
   if (tj >= 0 && known(r.v[tj], "title") && r.v[tj] !== s.title) { r.v[tj] = s.title; changed = true; }
   if (lj >= 0 && known(r.v[lj], "open") && r.v[lj] !== (s.open || "")) { r.v[lj] = s.open || ""; changed = true; }
@@ -3022,6 +3032,92 @@ function edSourceFill(r) {
     changed = true;
   }
   return changed;
+}
+
+/* ---------- the Sources tab ---------- */
+// Edit source (in the source panel) and Add a source open Sources tab rows in the usual editor,
+// with the same Save, history and Undo. The page keeps a copy of the Sources tab (edTabFetch), so
+// a Source number typed in an insight also finds sources that no published insight uses yet
+// (the published data only has the sources in use).
+const edSrcTabName = () => (typeof D !== "undefined" && D && D.sourcesTab) || "";
+
+// The source panel's Edit source and Add a source icons (shown only in Edit mode)
+function edSrcBtn(s) {
+  const tab = edSrcTabName();
+  if (!tab || s.n == null || s.n === "") return "";
+  return edBtn({ t: "rows", tab, col: "source number", val: String(s.n), title: "Source " + s.n, sub: s.title }, "Edit source") +
+    edBtn({ t: "addsrc" }, "Add a source");
+}
+
+// Source number -> { title, open } from the page's copy of the Sources tab (null until it is read)
+function edSrcMap() {
+  const t = EDC.tabs[edSrcTabName()];
+  if (!t || t.big || !t.all) return null;
+  if (EDC.srcRef === t && EDC.srcMap) return EDC.srcMap;
+  const map = {};
+  const head = t.all.findIndex(r => r.some(c => edNorm(c) === "source number"));
+  if (head >= 0) {
+    const k = t.all[head].map(edNorm);
+    const nj = k.indexOf("source number"), tj = k.indexOf("source title"), lj = k.indexOf("source link");
+    t.all.slice(head + 1).forEach(r => {
+      const n = String(r[nj] || "").trim();
+      if (/^\d+$/.test(n)) map[n] = { title: tj >= 0 ? r[tj] : "", open: lj >= 0 ? r[lj] : "" };
+    });
+  }
+  EDC.srcRef = t;
+  EDC.srcMap = map;
+  return map;
+}
+
+// Reads the Sources tab into the page when it has no fresh copy, then updates the checks
+function edSrcLoad() {
+  const tab = edSrcTabName();
+  if (!tab) return;
+  const t = EDC.tabs[tab];
+  if (t && !t.stale && Date.now() - t.at < ED_RECHECK) return;
+  edTabFetch(tab, () => edSrcHints());
+}
+
+// A source by number: the published one, else its row in the Sources tab
+const edSrcFind = n => (SRC && SRC[n]) || (edSrcMap() || {})[n] || null;
+
+// Under a report row's Source number: a number not in the Sources tab gets "Add it"; a Source
+// line with no number gets "Add a new source"
+function edSrcHint(r, j) {
+  const nums = String(r.v[j] || "").split(/\s*;\s*/).map(x => x.trim()).filter(Boolean);
+  const add = (what, label) => `<button class="edic" data-ed="${esc(JSON.stringify(what))}">${esc(label)}</button>`;
+  if (!nums.length) {
+    const bj = edCol("block");
+    return bj >= 0 && /^source$/i.test(String(r.v[bj] || "").trim()) ? add({ t: "addsrc" }, "Add a new source") : "";
+  }
+  const map = edSrcMap();
+  if (!map) return "";
+  return nums.filter(n => /^\d+$/.test(n) && !(SRC && SRC[n]) && !map[n])
+    .map(n => `Source ${esc(n)} is not in the Sources tab. ${add({ t: "addsrc", num: n }, "Add it")}`).join("<br>");
+}
+
+// Redraws the checks in place (no full redraw, so typing elsewhere is not lost)
+function edSrcHints() {
+  $$(".edsrchint").forEach(el => {
+    const r = EDT.rows[+el.dataset.i];
+    if (r) el.innerHTML = edSrcHint(r, +el.dataset.j);
+  });
+}
+
+// Add a source: a new Sources tab row with the number given (when it is free), else the next
+// free number. An open editor with unsaved changes asks first, since it closes.
+function edAddSource(w) {
+  const tab = edSrcTabName();
+  if (!tab) return;
+  if ($(".edwrap") && (EDT.busy || (edDirty() && !confirm("This closes the editor without saving your changes. Save them first if you want to keep them. Continue?")))) return;
+  const open = n => edOpen({ t: "rows", tab, col: "source number", val: String(n), title: "New source " + n, sub: "Sources tab" });
+  if (w.num && !edSrcFind(w.num)) { open(w.num); return; }
+  edPanel("New source", "Sources tab", `<p class="edempty">Finding the next free source number…</p>`, false);
+  const wrap = $(".edwrap");
+  google.script.run
+    .withSuccessHandler(n => { if ($(".edwrap") === wrap) open(n); })
+    .withFailureHandler(err => { if ($(".edwrap") === wrap) edFail(err); })
+    .editNextId(tab, "source number");
 }
 
 // An image from the computer: made smaller when over the size the dashboard shows (1.5 MB),

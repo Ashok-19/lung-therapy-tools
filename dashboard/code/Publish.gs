@@ -200,6 +200,8 @@ function buildBundleNow_(ss, reuse) {
       reports: rep.reports,
       // Every report tab's name, the hidden ones too (Customise this page lists them)
       reportTabs: rep.names,
+      // The Sources tab's name, for Edit source and Add a source in Edit mode
+      sourcesTab: tabs.sources || '',
       rins: rep.rins,
       figs: figs,
       // Each figure's size and a tiny blurred preview, so the page shows it at once (see figureInfo_)
