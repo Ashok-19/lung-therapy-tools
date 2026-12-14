@@ -803,7 +803,7 @@ function renderDrawer() {
   d.innerHTML = `
     <div class="dh">
       <button class="x" aria-label="Close source">✕</button>
-      <h2>${esc(s.title)}</h2>
+      <h2>${esc(s.title)}${typeof edSrcBtn === "function" ? edSrcBtn(s) : ""}</h2>
       <div class="meta">
         <span class="chip">${esc(s.grp)}</span>
         ${s.year ? `<span class="chip">${s.year}</span>` : ""}
